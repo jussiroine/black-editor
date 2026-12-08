@@ -1,103 +1,156 @@
 # Black Editor
 
-Black Editor is a desktop content tool for the Blackhole site. It is built for creating, editing, and managing blog content in one place while synchronizing posts with GitHub and hosting images on Azure Blob Storage.
+A private web editor for the notes on [jussiroine.com](https://jussiroine.com), at **https://editor.jussiroine.com**.
 
-## What it does
+Notes are written in markdown with a front-matter form, previewed with the site's own rendering pipeline and styles, and published to the [`jussiroine/blackhole`](https://github.com/jussiroine/blackhole) repository: first to the dev site (`blackhole-dev`) through a preview branch, then to production (`master`). Images go to the `jussiroineimg` storage account. It runs in any browser, including on a tablet, with nothing to install.
 
-- browses blog posts stored in a GitHub repository under `src/content/blog`
-- creates new MDX posts and updates existing ones directly in GitHub
-- edits front matter such as title, slug, tags, category, status, image, and description
-- uploads pasted, dropped, or selected images to Azure Blob Storage and inserts the public URL into the post
-- uses OpenAI to suggest tags for a draft
-- stores app settings locally, with sensitive values encrypted when Electron safe storage is available
+The full design and phase plan is in the blackhole repo: [`docs/black-editor-web-plan.md`](https://github.com/jussiroine/blackhole/blob/master/docs/black-editor-web-plan.md).
 
-## How Black Editor fits the Blackhole workflow
+> The earlier Electron desktop app is archived on branch [`archive/electron`](https://github.com/jussiroine/black-editor/tree/archive/electron), tag `electron-final`. It is no longer maintained.
 
-Black Editor is meant to be the authoring app for Blackhole content:
+## Architecture
 
-- **GitHub** is the source of truth for blog posts and version history
-- **Azure Blob Storage** hosts post images used in the content
-- **Black Editor** connects to both services so authors can write and publish without manually switching between tools
+```
+Browser (React SPA)                          black-editor Web App (Linux, Node 24, B1)
+  notes browser, editor,        HTTPS          ├─ App Service Authentication (Easy Auth, Entra ID)
+  front-matter form, preview  ──────────▶      ├─ /api  (Hono, TypeScript)
+         │                    Cloudflare       │    ├─ GitHub App (installation token) → jussiroine/blackhole
+         │                    (proxied,        │    │     contents: read/write, actions: read/write
+         │                     Full strict)    │    ├─ Managed identity → Storage jussiroineimg
+         ▼                                     │    │     img (public images), editor-drafts (private)
+  editor.jussiroine.com                        │    └─ Managed identity → Key Vault (GitHub App + Easy Auth secrets)
+                                               └─ serves the built SPA (dist/web)
+```
 
-## Main screens
+- **One process** serves the SPA and the API: `node dist/server/index.js`.
+- **No personal tokens and no connection strings.** GitHub access is a GitHub App whose private key lives in Key Vault; storage and Key Vault are reached with the web app's system-assigned managed identity.
+- **Shared code with the site.** `vendor/blackhole` is a git submodule of `jussiroine/blackhole`, pinned to a commit. The editor imports the site's content schema, note helpers, topics, `rehype-notes`, the Shiki theme and `style.css` from it, so the preview can't drift from the site.
 
-- **Post browser** – lists available posts from GitHub and lets you create a new one
-- **Editor** – writes post content, updates front matter, calculates read time, and saves back to GitHub
-- **Settings** – configures GitHub, Azure Blob Storage, author details, and optional OpenAI access
+### Repository layout
 
-## Configuration
-
-### GitHub
-
-Black Editor uses GitHub as the content backend.
-
-You will need:
-
-- a repository in `owner/repo` format
-- the target branch
-- a GitHub OAuth App client ID
-- authorization through GitHub Device Flow
-
-The app reads and writes blog posts in:
-
-`src/content/blog`
-
-### Azure Blob Storage
-
-Black Editor uses Azure Blob Storage for images embedded in blog posts.
-
-You will need:
-
-- an Azure Storage connection string
-- a blob container name
-
-The configured container should allow public blob read access so uploaded images can be embedded in post content.
-
-### OpenAI (optional)
-
-If configured, OpenAI is used only for tag suggestions while editing posts.
+```
+server/            Hono API on Node 24: config, auth, GitHub App, notes index, setup flow
+web/               Vite + React 19 SPA (web/src: App, browser/, later editor/, frontmatter/, preview/, media/, publish/)
+shared/            Types and API contract shared by server and web
+vendor/blackhole/  git submodule: the site repo (schema, helpers, styles)
+infra/             Bicep (main.bicep + modules/) and deploy.sh
+.github/workflows/deploy.yml   Build, test and deploy to the web app
+```
 
 ## Local development
 
-### Requirements
-
-- Node.js
-- npm
-
-### Install dependencies
+Requirements: Node 24 and npm.
 
 ```bash
+git clone --recurse-submodules https://github.com/jussiroine/black-editor.git
+cd black-editor
 npm install
+touch .env.local          # then fill it in, see below
+npm run dev               # API on :8080, Vite on http://localhost:5173
 ```
 
-### Start the app in development
+`.env.local` (git-ignored) replaces Easy Auth, the GitHub App and Key Vault locally:
+
+```ini
+# Stands in for the signed-in Entra user (there is no Easy Auth locally).
+DEV_USER_OID=<your Entra object id>
+DEV_USER_NAME=Jussi
+# A fine-grained GitHub token with Contents read (and later write) on jussiroine/blackhole,
+# used instead of the GitHub App.
+GITHUB_TOKEN=github_pat_...
+# Optional: a Key Vault to use; without it, secrets live in memory.
+# KEY_VAULT_URL=https://kv-black-editor-xxxx.vault.azure.net/
+```
+
+Storage calls use `DefaultAzureCredential`, so `az login` gives the dev server your own identity (you need *Storage Blob Data Contributor* on the containers you touch).
+
+Other commands:
+
+| Task | Command |
+|---|---|
+| Typecheck | `npm run typecheck` |
+| Tests | `npm test` |
+| Production build | `npm run build` (writes `dist/server/index.js` and `dist/web/`) |
+| Run the build | `npm start` |
+| Update the site submodule | `git submodule update --remote vendor/blackhole`, then commit the new pointer |
+
+## Deployment
+
+### Azure resources
+
+| Resource | Name |
+|---|---|
+| Resource group | `black-editor` (same region as `jussiroineimg`: Sweden Central) |
+| App Service plan | `asp-black-editor` (Linux, B1) |
+| Web App | `black-editor` (`NODE\|24-lts`, startup `node dist/server/index.js`, health `/api/health`) |
+| Key Vault | `kv-black-editor-<suffix>` (RBAC mode) |
+| Storage | existing `jussiroineimg`: containers `img` (public) and `editor-drafts` (private, created here) |
+| Entra apps | `black-editor-auth` (Easy Auth sign-in), `github-black-editor-deploy` (GitHub Actions OIDC) |
+
+All of it is defined in [`infra/main.bicep`](infra/main.bicep) and provisioned by [`infra/deploy.sh`](infra/deploy.sh). The script is idempotent; run it after `az login` as a subscription Owner who can create app registrations:
 
 ```bash
-npm run dev
+az login --tenant 59324443-539e-47f2-8322-d315d3ca05b6
+infra/deploy.sh                       # 1st run: everything except the custom domain
+infra/deploy.sh --bind-domain         # after the DNS records exist (see Cloudflare below)
+infra/deploy.sh --restrict-cloudflare # after the CNAME is proxied
 ```
 
-### Type-check
+What it does, in order:
 
-```bash
-npm run typecheck:web
-npm run typecheck:node
-```
+1. Looks up the `jussiroineimg` resource group and region.
+2. Creates or updates the `black-editor-auth` app registration (single tenant, redirect URIs for `editor.jussiroine.com` and `black-editor.azurewebsites.net`, ID tokens, `api://<appId>`), its service principal with *assignment required*, and assigns you to it.
+3. Deploys `main.bicep` at subscription scope.
+4. Creates a 2-year client secret for `black-editor-auth` and stores it in Key Vault as `easyauth-client-secret`, if it isn't there yet.
+5. Creates or updates `github-black-editor-deploy`: a federated credential for `repo:jussiroine/black-editor:environment:production` and *Website Contributor* on the web app only.
+6. Prints the GitHub secrets and the Cloudflare DNS records to create.
 
-### Build the app
+The custom-domain binding and the Cloudflare restriction are sticky: once applied, later runs keep them (use `--unrestrict` to lift the restriction).
 
-```bash
-npm run build
-```
+### GitHub Action
 
-### Create distributables
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on every push to `master`, and on demand (*Run workflow*, any branch):
 
-```bash
-npm run dist
-```
+1. **Build** (Node 24): checkout with submodules, `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, `npm ci --omit=dev`, then zip `dist/`, `node_modules/` and `package.json`.
+2. **Deploy** (environment `production`): OIDC login, `az webapp deploy --type zip --clean true`, then poll the health URL until it returns 200 (5-minute timeout).
 
-## Notes
+Repository settings:
 
-- Post content is saved as MDX.
-- Images are uploaded to Azure and referenced by URL in the editor content.
-- Settings are stored locally on the machine running the app.
-- GitHub remains the authoritative store for blog content.
+| Kind | Name | Value |
+|---|---|---|
+| Environment | `production` | (create it; optionally restrict it to `master`) |
+| Secret | `AZURE_CLIENT_ID` | client id of `github-black-editor-deploy` (printed by `deploy.sh`) |
+| Secret | `AZURE_TENANT_ID` | `59324443-539e-47f2-8322-d315d3ca05b6` |
+| Secret | `AZURE_SUBSCRIPTION_ID` | `bd7739f4-dcb8-42c7-8b0a-95c5a91f1716` |
+| Variable | `HEALTH_URL` | Optional. Defaults to `https://editor.jussiroine.com/api/health`. Set it to `https://black-editor.azurewebsites.net/api/health` until the custom domain works, then delete it |
+
+### Cloudflare DNS and the custom domain
+
+In the `jussiroine.com` zone:
+
+1. After the first `deploy.sh` run, create the two records it prints:
+   - `TXT asuid.editor` = the web app's custom domain verification id
+   - `CNAME editor` → `black-editor.azurewebsites.net`, **DNS only (grey cloud)**
+2. Run `infra/deploy.sh --bind-domain`. It binds the host name, issues the free App Service managed certificate and binds it with SNI. Issuance needs the CNAME to resolve to `azurewebsites.net`, which is why the record must stay grey for now.
+3. Switch the CNAME to **Proxied (orange cloud)** and set SSL/TLS mode to **Full (strict)**.
+4. Run `infra/deploy.sh --restrict-cloudflare`. The web app then only accepts Cloudflare's IP ranges, so `black-editor.azurewebsites.net` no longer bypasses Cloudflare. The SCM (deploy) site stays reachable, with basic auth off.
+5. Optionally add a Cloudflare Access policy for the host as a second gate in front of Easy Auth.
+
+**Certificate renewal:** App Service renews the managed certificate itself, but renewal also checks that the CNAME points at `azurewebsites.net`. While the record is proxied, that check can fail. If the portal reports a failed renewal, set the record to DNS only until it renews, then proxy it again. If this proves fragile, replace the managed certificate with a Cloudflare Origin CA certificate.
+
+The Cloudflare IP ranges are embedded in `infra/main.bicep` (`cloudflareIpRanges`). Refresh them from <https://www.cloudflare.com/ips-v4> and <https://www.cloudflare.com/ips-v6> and re-run `deploy.sh` if Cloudflare changes them.
+
+### One-time GitHub App setup
+
+After the first deploy, while signed in, open **https://editor.jussiroine.com/setup/github-app** (or the `azurewebsites.net` address before the domain works). It uses GitHub's app-manifest flow to create the `black-editor` GitHub App (Contents read/write, Actions read/write, Metadata read) and stores its credentials in Key Vault. Then install the app on `jussiroine/blackhole` only.
+
+## Security model
+
+- **Sign-in:** App Service Authentication with Entra ID is required for every path except `/api/health`. The `black-editor-auth` enterprise app has *assignment required*, and only the owner is assigned.
+- **Allowlist:** the server also refuses any request whose `X-MS-CLIENT-PRINCIPAL-ID` isn't in `ALLOWED_USER_OIDS` (defence in depth). Easy Auth strips client-supplied `X-MS-*` headers.
+- **CSRF:** mutating API requests need a custom header and a same-origin request.
+- **Network:** Cloudflare proxies `editor.jussiroine.com` (Full strict); the web app accepts only Cloudflare IP ranges. HTTPS only, TLS 1.2+, HTTP/2, FTP off, basic-auth publishing (FTP and SCM) off.
+- **Secrets:** none in the repo or in app settings. The Easy Auth client secret is a Key Vault reference; the GitHub App credentials are read from Key Vault at runtime. Key Vault uses RBAC: the web app's identity has *Key Vault Secrets Officer* (the setup flow writes secrets), and so does the deployer.
+- **Storage:** the managed identity has *Storage Blob Data Contributor* on the `img` and `editor-drafts` containers only, not on the account.
+- **GitHub:** a GitHub App installed on one repository, with short-lived installation tokens. Commits are authored as the owner.
+- **Deploying the editor:** GitHub Actions OIDC (no stored credentials), with *Website Contributor* on this one web app.

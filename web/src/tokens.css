@@ -1,0 +1,35 @@
+/* Design tokens copied from the site: vendor/blackhole/src/styles/style.css (:root block).
+   Keep in sync when the site palette changes. Only the tokens; none of the page-level rules. */
+:root {
+  color-scheme: light dark;
+
+  --bg:          light-dark(#FFFFFF, #121314);
+  --text:        light-dark(#18191B, #E9EAEC);
+  --text-2:      light-dark(#565A61, #A6AAB1);   /* ledes, one-liners */
+  --text-3:      light-dark(#686D75, #9399A2);   /* meta, numbers */
+  --rule:        light-dark(#E5E6E9, #2A2C30);
+  --scrim:       light-dark(rgb(18 19 20 / 0.92), rgb(0 0 0 / 0.9));   /* lightbox backdrop */
+  --on-scrim:    #E9EAEC;                                               /* text and icons on the scrim */
+  --accent:      light-dark(#1756C9, #86AEFF);
+  --accent-2:    light-dark(#0E3E99, #B3CCFF);   /* link hover */
+  --tint:        light-dark(#EEF3FD, #1B2438);   /* pills, headshot ground */
+  --tint-text:   light-dark(#1A4DB0, #A9C3FF);
+  --code-bg:     light-dark(#F6F7F9, #1A1B1E);
+  --field:       light-dark(#FFFFFF, #18191C);
+  --field-line:  light-dark(#BFC3CA, #4A4E55);
+  --selection:   light-dark(#CFDDF8, #2E4372);
+
+  /* Code tokens */
+  --tok-key:     light-dark(#1756C9, #86AEFF);
+  --tok-str:     light-dark(#1A7348, #84D3A7);
+  --tok-com:     light-dark(#6B7079, #8D939C);
+  --tok-punct:   light-dark(#565A61, #A6AAB1);
+
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+
+  --col: 680px;
+  --pad: 24px;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"]  { color-scheme: dark; }

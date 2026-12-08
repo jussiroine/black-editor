@@ -1,111 +1,105 @@
-# Black Editor — Project Context for AI Assistants
+# CLAUDE.md: black-editor (editor.jussiroine.com)
 
-Electron + React + TypeScript desktop application for writing and managing MDX blog posts stored in a GitHub repository.
+Private web editor for the notes in `jussiroine/blackhole` (the jussiroine.com Astro site). It's one Node 24 process on Azure App Service that serves a React SPA and a Hono API, behind Easy Auth and Cloudflare. Design and phases: `vendor/blackhole/docs/black-editor-web-plan.md`.
 
-## Tech Stack
+The Electron app that used to live here is archived on branch `archive/electron` (tag `electron-final`). Don't bring its code or dependencies back (Electron, Tiptap, gray-matter, OpenAI/Ollama).
 
-- **Electron 42** with **electron-vite** (main / preload / renderer split)
-- **React 18** + **TypeScript 5** in the renderer
-- **Tiptap** rich-text editor with Markdown serialisation (`tiptap-markdown`)
-- **gray-matter** for YAML frontmatter parsing (used in both main and renderer)
-- **Azure Blob Storage** (`@azure/storage-blob`) for image uploads
-- **Ollama** local LLM for abstract / description generation
-- **OpenAI** (optional, currently unused in core flow)
-- **electron-builder** for distributable packaging
+## Commands
 
-## Project Structure
+| Task | Command |
+|---|---|
+| Install | `npm install` (after `git submodule update --init`) |
+| Dev (API :8080 + Vite :5173) | `npm run dev` |
+| Typecheck | `npm run typecheck` |
+| Tests (Vitest) | `npm test` |
+| Build | `npm run build` → `dist/server/index.js`, `dist/web/` |
+| Run the build | `npm start` |
+| Validate infra | `az bicep build --file infra/main.bicep` |
+| Lint the deploy script | `bash -n infra/deploy.sh && shellcheck infra/deploy.sh` |
+
+Run typecheck, tests and the build before calling work done; CI runs the same.
+
+## Stack
+
+- **Server:** Node 24, Hono, TypeScript, bundled by esbuild (`--packages=external`, so production `node_modules` ships in the zip). `@azure/identity` (`DefaultAzureCredential`), `@azure/keyvault-secrets`, `@azure/storage-blob`, Octokit with GitHub App auth, `zod`, `yaml`.
+- **Web:** Vite, React 19, TypeScript. CodeMirror 6 for the editor (phase 2 onwards), the preview in a Web Worker with the site's unified/remark/rehype pipeline and Shiki theme.
+- **Shared with the site:** `vendor/blackhole` (git submodule). Import through the `@vendor/*` alias (`vendor/blackhole/src/*`): `content.schema.ts`, `utils/notes-core.ts`, `utils/topics.ts`, `utils/rehype-notes.ts`, `utils/shiki-theme.ts`, `styles/style.css`. Never copy those files into this repo, and never edit them here; change them in blackhole and bump the submodule.
+- **Infra:** Bicep (`infra/main.bicep`, subscription scope, modules in `infra/modules/`), `infra/deploy.sh`, GitHub Actions (`.github/workflows/deploy.yml`).
+
+## Layout
 
 ```
-src/
-  main/             # Electron main process (Node.js)
-    index.ts        # App bootstrap, BrowserWindow creation
-    ipc.ts          # All ipcMain.handle() registrations
-    services/
-      github.ts     # GitHub Contents API: list, get, save, delete posts
-      config.ts     # Config persistence (userData JSON + encrypted secrets)
-      azure.ts      # Azure Blob image upload
-      ollama.ts     # Ollama local LLM abstract generation
-      openai.ts     # OpenAI integration (settings-driven)
-  preload/
-    index.ts        # contextBridge — exposes window.api to renderer
-  renderer/
-    src/
-      App.tsx               # Root: screen routing, posts state, fetchPosts
-      components/
-        Editor.tsx          # Tiptap editor wrapper
-        FrontMatterForm.tsx # Sidebar form for all post metadata fields
-        Toolbar.tsx         # Editor toolbar actions
-        BulkEditModal.tsx   # Bulk tag/status editing
-      screens/
-        PostBrowser.tsx     # Post list with sort, search, date column, draft badge
-        EditorScreen.tsx    # Full editor view with autosave logic
-        SettingsScreen.tsx  # GitHub / Azure / Ollama / author config
-      utils/
-        calculations.ts     # calculateReadTime(), generateSlug(), todayIso()
-  shared/
-    types.ts  # Shared TypeScript interfaces (FrontMatter, PostMeta, LoadedPost, AppConfig …)
-    api.ts    # ElectronAPI interface — the contract between preload and renderer
-tags.json     # Predefined tag list for autocomplete in FrontMatterForm
+server/    index.ts (entry), app.ts (routes), config.ts (env contract), auth.ts, secrets.ts,
+           github.ts, notes-index.ts, setup.ts (GitHub App manifest flow); *.test.ts beside the code
+web/src/   App.tsx, browser/ (notes browser); later editor/, frontmatter/, preview/, media/, publish/
+shared/    api.ts (API contract, CSRF header), types.ts
+infra/     main.bicep, modules/{app,storage,hostname-sni}.bicep, deploy.sh
+vendor/blackhole/   submodule, pinned
 ```
 
-## Build Commands
+Path aliases: `@shared/*` → `shared/*`, `@vendor/*` → `vendor/blackhole/src/*`.
+
+## Environment contract (App Service app settings)
+
+Set by `infra/modules/app.bicep`; validated with zod in `server/config.ts`, where production requires all of them. If you add a setting, update both files and the table below.
+
+| Variable | Value |
+|---|---|
+| `PORT` | Set by App Service (8080) |
+| `NODE_ENV` | `production` |
+| `PUBLIC_BASE_URL` | `https://editor.jussiroine.com` |
+| `KEY_VAULT_URL` | `https://kv-black-editor-<suffix>.vault.azure.net/` |
+| `GITHUB_REPO` / `GITHUB_BRANCH` / `DEPLOY_WORKFLOW` | `jussiroine/blackhole` / `master` / `deploy-azure-webapp.yml` |
+| `STORAGE_ACCOUNT_URL` | `https://jussiroineimg.blob.core.windows.net` |
+| `IMAGES_CONTAINER` / `DRAFTS_CONTAINER` | `img` / `editor-drafts` |
+| `ALLOWED_USER_OIDS` | Comma list of Entra object ids |
+| `DEV_SITE_URL` / `PROD_SITE_URL` | `https://blackhole-dev.azurewebsites.net` / `https://jussiroine.com` |
+| `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` (CI ships a prebuilt zip; `WEBSITE_RUN_FROM_PACKAGE` is not set) |
+| `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET` | Key Vault reference to `easyauth-client-secret` (read by Easy Auth, not by the app) |
+
+Dev only (`.env.local`, git-ignored): `DEV_USER_OID`, `DEV_USER_NAME`, `GITHUB_TOKEN`; optional `KEY_VAULT_URL`.
+
+### Key Vault secret names
+
+| Secret | Written by |
+|---|---|
+| `easyauth-client-secret` | `infra/deploy.sh` (client secret of the `black-editor-auth` app) |
+| `github-app-id`, `github-app-slug`, `github-app-private-key`, `github-app-client-id`, `github-app-client-secret`, `github-app-webhook-secret` | The `/setup/github-app` manifest flow |
+| `setup-cookie-key` | The server (signs the setup flow's state cookie) |
+
+The names live in `server/secrets.ts` (`SECRET`). The web app identity has *Key Vault Secrets Officer*.
+
+## Security rules
+
+- **No secrets in the repo, in app settings or in logs.** No connection strings, no storage keys, no personal access tokens in production. Use the managed identity (`DefaultAzureCredential`) for Storage and Key Vault, and the GitHub App for GitHub. App settings may hold a Key Vault reference, never a value.
+- **Every route except `GET /api/health` is authenticated.** Easy Auth enforces it (`excludedPaths: ['/api/health']`), and `server/auth.ts` also checks `X-MS-CLIENT-PRINCIPAL-ID` against `ALLOWED_USER_OIDS`. If you add an unauthenticated route (a GitHub webhook, say), add it to both `excludedPaths` in `infra/modules/app.bicep` and `PUBLIC_PATHS` in `server/auth.ts`, and authenticate it some other way (a webhook signature, for example).
+- Mutating requests require the CSRF header from `shared/api.ts` and a same-origin request.
+- Error messages and config validation name the setting, never its value.
+- Image uploads (phase 3): raster formats only (no SVG), with EXIF and GPS stripped.
+
+## Deployment
+
+- **CI/CD:** a push to `master`, or a manual dispatch from any branch, runs `.github/workflows/deploy.yml`: build, typecheck, test, prune to production deps, then zip `dist node_modules package.json`, `az webapp deploy --type zip --clean true`, and a health check. It logs in to Azure with OIDC (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` secrets; the `production` environment). The deploy identity is `github-black-editor-deploy`, with *Website Contributor* on the web app only.
+- **Infra:** `infra/deploy.sh` (idempotent, needs `az login`) with the flags `--bind-domain`, `--restrict-cloudflare`, `--unrestrict` and `--kv-suffix`. Don't run it, or any state-changing `az` or `gh` command, unless the user asks.
+- **Domain:** `editor.jussiroine.com` is a Cloudflare CNAME to `black-editor.azurewebsites.net` (proxied, Full strict), served by an App Service managed certificate. The web app only accepts Cloudflare IPs once `--restrict-cloudflare` has run; the Cloudflare ranges are a parameter default in `infra/main.bicep`.
+- ARM API versions in Bicep must be ones the Bicep CLI has types for (no `BCP081` warnings).
+
+## Updating the site submodule
+
+The editor pins `jussiroine/blackhole` at a commit. After a schema, helper or style change lands on blackhole `master`:
 
 ```bash
-npm run dev          # Start dev server (electron-vite + HMR)
-npm run build        # Compile to out/
-npm run dist         # Build + package distributable (dist/)
-npm run typecheck:node   # Type-check main process
-npm run typecheck:web    # Type-check renderer + preload
+git submodule update --remote vendor/blackhole
+npm run typecheck && npm test && npm run build
+git add vendor/blackhole
+git commit -m "Bump vendor/blackhole"
 ```
 
-## Architecture
+Don't edit files under `vendor/blackhole` in this repo; the change would be lost on the next update.
 
-### IPC Contract
-All renderer↔main communication goes through `window.api` (defined in `src/shared/api.ts`, bridged in `src/preload/index.ts`). Every IPC handler is registered in `src/main/ipc.ts`. Return type is always `IpcResult<T> = { ok: true; data: T } | { ok: false; error: string }`.
+## Conventions
 
-### Adding a new IPC call
-1. Add the function to the relevant service in `src/main/services/`
-2. Register `ipcMain.handle('namespace:method', ...)` in `src/main/ipc.ts`
-3. Add the method signature to `ElectronAPI` in `src/shared/api.ts`
-4. Wire it in `src/preload/index.ts` via `ipcRenderer.invoke(...)`
-
-### Config & Secrets
-- `AppConfig` (non-sensitive) → `userData/config.json` via plain JSON
-- `SensitiveConfig` (`githubToken`, `azureConnectionString`) → `userData/secrets.json` encrypted with Electron `safeStorage`; falls back to base64 if encryption unavailable
-
-### Post Storage (GitHub)
-- **Published posts**: `src/content/blog/*.mdx`
-- **Draft posts**: `src/content/drafts/*.mdx`
-- Posts are plain MDX files with YAML frontmatter. `gray-matter` parses them.
-- `listPosts()` fetches both folders in parallel and enriches each entry with `date` + `title` from frontmatter (one GitHub API call per file, `Promise.allSettled`).
-- A status change (draft↔published) triggers a file move: save to new path (no sha) then delete old file.
-
-### FrontMatter Shape (`src/shared/types.ts` → `FrontMatter`)
-```ts
-{
-  title, date, description, image, alt,
-  author: { name, role, bio, image, alt },
-  readTime, tags, slug,
-  status: 'published' | 'draft'
-}
-```
-
-### PostMeta Shape
-```ts
-{
-  path, name, sha,
-  status: 'published' | 'draft',
-  date: string,   // ISO "YYYY-MM-DD" from frontmatter, or ""
-  title: string   // from frontmatter, or ""
-}
-```
-
-## Key Conventions
-
-- `IpcResult<T>` is always checked with `if (result.ok)` before using `result.data`
-- No React context or global state library — everything is prop-drilled from `App.tsx`
-- `contentRef` in `EditorScreen` holds the latest Tiptap Markdown content; `frontMatter` state holds everything else
-- Autosave fires every 2 minutes when `isDirty && !isSaving && title.trim()`
-- Slug auto-generates from title on blur; `calculateReadTime` runs on every content change
-- CSS custom properties for theming live in `src/renderer/src/index.css`; no CSS-in-JS
-- No test framework is configured — verify changes by running `npm run dev`
+- TypeScript strict, ES modules, `@shared`/`@vendor` aliases rather than long relative paths.
+- Tests sit beside the code as `*.test.ts` (Vitest, Node environment).
+- Keep the server stateless apart from caches: drafts go to the `editor-drafts` container, secrets to Key Vault.
+- Markdown is the source of truth. Never re-serialise a whole note or its front matter. Patch the front matter with the `yaml` Document API so only the changed key's line differs.
