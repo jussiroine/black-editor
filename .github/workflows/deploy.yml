@@ -68,8 +68,11 @@ jobs:
         run: npm ci --omit=dev
 
       # App Service runs `node dist/server/index.js` from the zip root.
+      # dist/build.json lets /api/health report which commit is live.
       - name: Package
-        run: zip -qr app.zip dist node_modules package.json -x 'node_modules/.bin/*'
+        run: |
+          printf '{"commit":"%s"}\n' "$GITHUB_SHA" > dist/build.json
+          zip -qr app.zip dist node_modules package.json -x 'node_modules/.bin/*'
 
       - uses: actions/upload-artifact@v7
         with:
@@ -98,28 +101,32 @@ jobs:
       - name: Deploy
         run: |
           echo "Deploying ${GITHUB_SHA::7} ($GITHUB_REF_NAME) to $WEBAPP_NAME in $RESOURCE_GROUP"
+          # Azure's own start-up tracking is unreliable (it reports failures for
+          # attempts that later succeed, and Kudu returns transient 502s), so
+          # don't wait on it: the next step checks that this commit is serving.
           az webapp deploy -g "$RESOURCE_GROUP" -n "$WEBAPP_NAME" \
-            --src-path app.zip --type zip --clean true
+            --src-path app.zip --type zip --clean true --track-status false
 
       # /api/health is excluded from Easy Auth. Once the web app only accepts
       # Cloudflare, the azurewebsites.net address is blocked, so the default is
       # the custom domain. Set the repo variable HEALTH_URL to
       # https://black-editor.azurewebsites.net/api/health until the domain is live.
-      - name: Wait for /api/health
+      - name: Wait for this commit on /api/health
         env:
           HEALTH_URL: ${{ vars.HEALTH_URL || 'https://editor.jussiroine.com/api/health' }}
         run: |
-          deadline=$(( $(date +%s) + 300 ))
+          deadline=$(( $(date +%s) + 900 ))
           while :; do
             code=$(curl -sS -o health.json -w '%{http_code}' --max-time 15 "$HEALTH_URL" || true)
-            if [ "$code" = "200" ]; then
-              echo "Healthy: $(cat health.json)"
+            live=$(jq -r '.commit // empty' health.json 2>/dev/null || true)
+            if [ "$code" = "200" ] && [ "$live" = "$GITHUB_SHA" ]; then
+              echo "Healthy and serving ${GITHUB_SHA::7}: $(cat health.json)"
               break
             fi
             if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::$HEALTH_URL did not return 200 within 5 minutes (last status: ${code:-none})"
+              echo "::error::$HEALTH_URL did not serve ${GITHUB_SHA::7} within 15 minutes (last status: ${code:-none}, commit: ${live:-none})"
               exit 1
             fi
-            echo "Status ${code:-none}; retrying in 10 s"
+            echo "Status ${code:-none}, commit ${live:-none}; retrying in 10 s"
             sleep 10
           done

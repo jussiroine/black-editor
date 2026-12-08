@@ -16,6 +16,17 @@ function readVersion(): string {
   return '0.0.0';
 }
 
+/** The commit CI built from, written to dist/build.json at package time. */
+function readCommit(): string | undefined {
+  const p = fileURLToPath(new URL('../build.json', import.meta.url));
+  if (!existsSync(p)) return undefined;
+  try {
+    return (JSON.parse(readFileSync(p, 'utf8')) as { commit?: string }).commit;
+  } catch {
+    return undefined;
+  }
+}
+
 loadDotEnvLocal();
 
 let cfg;
@@ -32,7 +43,7 @@ try {
 const secrets = createSecretStore(cfg);
 const github = new GitHubProvider(cfg, secrets);
 const webRoot = fileURLToPath(new URL('../web', import.meta.url));
-const app = createApp({ cfg, secrets, github, version: readVersion(), webRoot });
+const app = createApp({ cfg, secrets, github, version: readVersion(), commit: readCommit(), webRoot });
 
 serve({ fetch: app.fetch, port: cfg.port }, (info) => {
   console.log(

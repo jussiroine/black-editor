@@ -18,6 +18,8 @@
 #                          existing vault's suffix, else derived from the subscription id.
 #   -h, --help             Show this help.
 #
+# The site branch (app setting GITHUB_BRANCH) is kept as it is; set the
+# environment variable GITHUB_BRANCH to change it. A new app gets master.
 # Domain binding and the Cloudflare restriction are sticky: once in place,
 # re-runs keep them even without the flag.
 #
@@ -213,11 +215,19 @@ if [[ "$RG_EXISTS" == "true" ]] && az webapp show -g "$RG" -n "$APP" -o none 2>/
     RESTRICT=true
     info "Cloudflare-only access restriction is on; keeping it (use --unrestrict to remove)"
   fi
+  if [[ -z "${GITHUB_BRANCH:-}" ]]; then
+    GITHUB_BRANCH="$(az webapp config appsettings list -g "$RG" -n "$APP" \
+      --query "[?name=='GITHUB_BRANCH'].value | [0]" -o tsv)"
+    if [[ -n "$GITHUB_BRANCH" ]]; then
+      info "Keeping site branch $GITHUB_BRANCH (set GITHUB_BRANCH=<branch> to change it)"
+    fi
+  fi
   CERT_THUMBPRINT="$(az webapp config ssl list -g "$RG" \
     --query "[?canonicalName=='$DOMAIN' || subjectName=='$DOMAIN'].thumbprint | [0]" -o tsv)"
 fi
 BIND_DOMAIN="${BIND_DOMAIN:-false}"
 RESTRICT="${RESTRICT:-false}"
+GITHUB_BRANCH="${GITHUB_BRANCH:-master}"
 [[ "$BIND_DOMAIN" == "true" ]] || CERT_THUMBPRINT=""
 
 if [[ "$BIND_DOMAIN" == "true" && -z "$CERT_THUMBPRINT" ]]; then
@@ -251,6 +261,7 @@ az deployment sub create \
     bindCustomDomain="$BIND_DOMAIN" \
     customDomainCertThumbprint="$CERT_THUMBPRINT" \
     restrictToCloudflare="$RESTRICT" \
+    githubBranch="$GITHUB_BRANCH" \
   -o none
 
 output() {

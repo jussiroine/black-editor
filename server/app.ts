@@ -16,6 +16,8 @@ export interface AppDeps {
   secrets: SecretStore;
   github: GitHubProvider;
   version: string;
+  /** Git commit the build came from (dist/build.json, written by CI). */
+  commit?: string;
   /** Absolute path of the built SPA (dist/web). Omit to serve no static files. */
   webRoot?: string;
 }
@@ -45,7 +47,7 @@ function securityHeaders(cfg: Config): Record<string, string> {
   };
 }
 
-export function createApp({ cfg, secrets, github, version, webRoot }: AppDeps) {
+export function createApp({ cfg, secrets, github, version, commit, webRoot }: AppDeps) {
   const app = new Hono<AppEnv>();
   const headers = securityHeaders(cfg);
   const index = new NotesIndexCache(cfg.branch, cfg);
@@ -65,7 +67,7 @@ export function createApp({ cfg, secrets, github, version, webRoot }: AppDeps) {
   });
 
   // Health: unauthenticated (Easy Auth excludes it too). Registered before auth.
-  app.get('/api/health', (c) => c.json({ ok: true, version }));
+  app.get('/api/health', (c) => c.json({ ok: true, version, commit: commit ?? null }));
 
   app.use('*', authMiddleware(cfg));
   app.use('/api/*', csrfMiddleware(cfg));
