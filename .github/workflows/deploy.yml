@@ -104,8 +104,10 @@ jobs:
           # Azure's own start-up tracking is unreliable (it reports failures for
           # attempts that later succeed, and Kudu returns transient 502s), so
           # don't wait on it: the next step checks that this commit is serving.
+          # The app runs from the package (WEBSITE_RUN_FROM_PACKAGE=1), so the
+          # zip is mounted as is: nothing is extracted into wwwroot.
           az webapp deploy -g "$RESOURCE_GROUP" -n "$WEBAPP_NAME" \
-            --src-path app.zip --type zip --clean true --track-status false
+            --src-path app.zip --type zip --track-status false
 
       # /api/health is excluded from Easy Auth. Once the web app only accepts
       # Cloudflare, the azurewebsites.net address is blocked, so the default is

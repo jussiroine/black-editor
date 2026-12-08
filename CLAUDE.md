@@ -54,7 +54,8 @@ Set by `infra/modules/app.bicep`; validated with zod in `server/config.ts`, wher
 | `IMAGES_CONTAINER` / `DRAFTS_CONTAINER` | `img` / `editor-drafts` |
 | `ALLOWED_USER_OIDS` | Comma list of Entra object ids |
 | `DEV_SITE_URL` / `PROD_SITE_URL` | `https://blackhole-dev.azurewebsites.net` / `https://jussiroine.com` |
-| `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` (CI ships a prebuilt zip; `WEBSITE_RUN_FROM_PACKAGE` is not set) |
+| `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` (CI ships a prebuilt zip) |
+| `WEBSITE_RUN_FROM_PACKAGE` | `1`: the zip is mounted read-only, so the server must never write under its own directory |
 | `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET` | Key Vault reference to `easyauth-client-secret` (read by Easy Auth, not by the app) |
 
 Dev only (`.env.local`, git-ignored): `DEV_USER_OID`, `DEV_USER_NAME`, `GITHUB_TOKEN`; optional `KEY_VAULT_URL`.
@@ -79,7 +80,7 @@ The names live in `server/secrets.ts` (`SECRET`). The web app identity has *Key 
 
 ## Deployment
 
-- **CI/CD:** a push to `master`, or a manual dispatch from any branch, runs `.github/workflows/deploy.yml`: build, typecheck, test, prune to production deps, then zip `dist node_modules package.json`, `az webapp deploy --type zip --clean true`, and a health check. It logs in to Azure with OIDC (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` secrets; the `production` environment). The deploy identity is `github-black-editor-deploy`, with *Website Contributor* on the web app only.
+- **CI/CD:** a push to `master`, or a manual dispatch from any branch, runs `.github/workflows/deploy.yml`: build, typecheck, test, prune to production deps, then zip `dist node_modules package.json`, `az webapp deploy --type zip --track-status false`, and a health check that waits until `/api/health` reports this commit (`dist/build.json`). It logs in to Azure with OIDC (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` secrets; the `production` environment). The deploy identity is `github-black-editor-deploy`, with *Website Contributor* on the web app only.
 - **Infra:** `infra/deploy.sh` (idempotent, needs `az login`) with the flags `--bind-domain`, `--restrict-cloudflare`, `--unrestrict` and `--kv-suffix`. Don't run it, or any state-changing `az` or `gh` command, unless the user asks.
 - **Domain:** `editor.jussiroine.com` is a Cloudflare CNAME to `black-editor.azurewebsites.net` (proxied, Full strict), served by an App Service managed certificate. The web app only accepts Cloudflare IPs once `--restrict-cloudflare` has run; the Cloudflare ranges are a parameter default in `infra/main.bicep`.
 - ARM API versions in Bicep must be ones the Bicep CLI has types for (no `BCP081` warnings).

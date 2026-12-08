@@ -103,6 +103,10 @@ resource site 'Microsoft.Web/sites@2025-03-01' = {
         { name: 'PROD_SITE_URL', value: prodSiteUrl }
         // CI uploads a prebuilt zip (dist + production node_modules): no Oryx build.
         { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
+        // Mount the uploaded zip read-only instead of extracting it. Without this,
+        // Kudu repacks node_modules on every deploy, which on B1 storage can outlast
+        // the deploy gateway (HTTP 502) and the 10-minute start-up window.
+        { name: 'WEBSITE_RUN_FROM_PACKAGE', value: '1' }
         {
           name: easyAuthSecretSetting
           value: '@Microsoft.KeyVault(SecretUri=${keyVaultUri}secrets/${easyAuthSecretName})'

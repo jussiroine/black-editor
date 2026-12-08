@@ -112,7 +112,7 @@ The custom-domain binding and the Cloudflare restriction are sticky: once applie
 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on every push to `master`, and on demand (*Run workflow*, any branch):
 
 1. **Build** (Node 24): checkout with submodules, `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, `npm ci --omit=dev`, then zip `dist/`, `node_modules/` and `package.json`.
-2. **Deploy** (environment `production`): OIDC login, `az webapp deploy --type zip --clean true`, then poll the health URL until it returns 200 (5-minute timeout).
+2. **Deploy** (environment `production`): OIDC login, `az webapp deploy --type zip` (the app runs from the package, `WEBSITE_RUN_FROM_PACKAGE=1`), then poll `/api/health` until it reports the commit just built (15-minute timeout). Azure's own start-up tracking is not waited on.
 
 Repository settings:
 
