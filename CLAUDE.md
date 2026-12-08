@@ -90,6 +90,8 @@ The editor pins `jussiroine/blackhole` at a commit. After a schema, helper or st
 
 ```bash
 git submodule update --remote vendor/blackhole
+
+`jussiroine/blackhole` is **private**. CI checks out the pinned submodule commit with a read-only deploy key: the private half is the repo secret `BLACKHOLE_DEPLOY_KEY`, and the public half is the deploy key "black-editor CI (read-only)" on blackhole. Local clones need your own GitHub access.
 npm run typecheck && npm test && npm run build
 git add vendor/blackhole
 git commit -m "Bump vendor/blackhole"

@@ -25,10 +25,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # vendor/blackhole is a public submodule: no extra token needed.
       - uses: actions/checkout@v7
+
+      # vendor/blackhole points at the private site repo, which the default
+      # GITHUB_TOKEN can't read. Check out the pinned submodule commit with a
+      # read-only deploy key (secret BLACKHOLE_DEPLOY_KEY; public half is a
+      # deploy key on jussiroine/blackhole).
+      - name: Pinned site commit
+        id: site
+        run: echo "sha=$(git rev-parse HEAD:vendor/blackhole)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out vendor/blackhole
+        uses: actions/checkout@v7
         with:
-          submodules: recursive
+          repository: jussiroine/blackhole
+          ref: ${{ steps.site.outputs.sha }}
+          path: vendor/blackhole
+          ssh-key: ${{ secrets.BLACKHOLE_DEPLOY_KEY }}
+          persist-credentials: false
 
       - name: Use Node.js 24
         uses: actions/setup-node@v7
