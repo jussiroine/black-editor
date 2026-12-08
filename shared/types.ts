@@ -55,7 +55,10 @@ export interface Me {
 
 export interface PublicConfig {
   repo: string;
+  /** Site branch the editor reads and publishes to (GITHUB_BRANCH). */
   branch: string;
+  /** True when branch is master, so a 'site' publish deploys to prod. */
+  siteBranchIsProd: boolean;
   publicBaseUrl: string;
   prodSiteUrl: string;
   devSiteUrl: string;
@@ -69,4 +72,122 @@ export interface TopicInfo {
 export interface ApiErrorBody {
   error: string;
   message?: string;
+}
+
+/* ───────────────────────── Phase 2–4: drafts, images, publishing ─────────────────────────
+   Contract between server/ and web/. Endpoints are listed in shared/api.ts. */
+
+/**
+ * A draft: the full file text exactly as it would be committed (front matter + body).
+ * Stored as JSON in the private editor-drafts container at drafts/<id>.json.
+ * id: the note id for an existing note; for a new note, 'new-' + a random id
+ * (it keeps that id after its first publish, so links to the draft stay valid).
+ */
+export interface Draft {
+  id: string;
+  /** Repo path, e.g. src/content/blog/foo.md. For a new note: derived from its slug, may change until first publish. */
+  path: string;
+  /** Blob SHA of the file the draft started from; null for a note that is not on the site branch yet. */
+  baseSha: string | null;
+  text: string;
+  /** Cached from the front matter, for lists. */
+  title: string;
+  /** ISO time of the last save. Set by the server. */
+  updatedAt: string;
+  /** Last publish of this draft, if any. */
+  lastPublish?: PublishResult;
+}
+
+export type DraftSummary = Pick<Draft, 'id' | 'path' | 'title' | 'updatedAt' | 'baseSha'> & {
+  /** True when the note does not exist on the site branch yet. */
+  isNew: boolean;
+};
+
+/** PUT /api/drafts/:id body. updatedAt and lastPublish are kept by the server. */
+export type DraftSaveRequest = Pick<Draft, 'path' | 'baseSha' | 'text' | 'title'>;
+
+export interface DraftSaveResponse {
+  updatedAt: string;
+}
+
+/** POST /api/images response. */
+export interface UploadedImage {
+  /** Public URL: https://jussiroineimg.blob.core.windows.net/img/<yyyy>/<mm>/<file> */
+  url: string;
+  /** Blob name inside the images container: <yyyy>/<mm>/<file> */
+  name: string;
+  width: number;
+  height: number;
+  bytes: number;
+  contentType: string;
+}
+
+/** GET /api/images?prefix=yyyy/mm/ entry (media library). */
+export interface ImageEntry {
+  url: string;
+  name: string;
+  bytes: number;
+  lastModified: string;
+}
+
+export interface ImageListResponse {
+  prefix: string;
+  images: ImageEntry[];
+}
+
+/**
+ * Where a publish goes.
+ * - 'dev':  commit to branch editor/<note id>, reset from the site branch head, then dispatch the
+ *           deploy workflow with environment=dev for that branch. blackhole-dev then shows
+ *           <site branch> + this note.
+ * - 'site': commit to the site branch (config.branch). When that branch is master, the push deploys
+ *           prod (jussiroine.com). Otherwise nothing deploys automatically, so the server also
+ *           dispatches a dev deploy of the site branch, and prod follows when it is merged to master.
+ */
+export type PublishTarget = 'dev' | 'site';
+
+export interface PublishRequest {
+  draftId: string;
+  target: PublishTarget;
+  /** Repo path to write. Must be under src/content/blog and end in .md or .mdx. */
+  path: string;
+  /** SHA the edit started from (null for a new file). The server refuses with 409 if the file changed since. */
+  baseSha: string | null;
+  text: string;
+  /** Optional; default "Note: <title>" for a new file, "Update: <title>" otherwise. */
+  message?: string;
+}
+
+export interface PublishResult {
+  target: PublishTarget;
+  branch: string;
+  commitSha: string;
+  /** Blob SHA of the file after the commit: the new baseSha for further edits on the site branch. */
+  blobSha: string;
+  path: string;
+  /** ISO time. */
+  at: string;
+  /** The deploy that will make it visible, if one was triggered (absent when prod deploys on push and cannot be correlated). */
+  deploy?: { environment: 'dev' | 'prod'; correlation: string };
+  /** Where the note will be live once deployed. */
+  liveUrl: string;
+}
+
+/** 409 body for POST /api/publish when the file changed on the branch since baseSha. */
+export interface PublishConflict {
+  error: 'conflict';
+  message: string;
+  /** Current file on the site branch (null if it was deleted). */
+  current: { sha: string; text: string } | null;
+}
+
+/** GET /api/deploys/:correlation */
+export interface DeployStatus {
+  correlation: string;
+  /** 'pending' until the run appears (dispatch is asynchronous). */
+  status: 'pending' | 'queued' | 'in_progress' | 'completed';
+  conclusion?: 'success' | 'failure' | 'cancelled' | 'skipped' | 'timed_out' | 'action_required' | 'neutral' | 'stale' | null;
+  runUrl?: string;
+  /** Job steps, in order, for a live step list. */
+  steps: { name: string; status: string; conclusion: string | null }[];
 }
