@@ -1,4 +1,7 @@
-# Black Editor
+# Black Editor (Electron, archived)
+
+> **Archived.** This is the last Electron (desktop) version of Black Editor, kept for reference.
+> It has been superseded by the web editor at **https://editor.jussiroine.com** (branch `master`).
 
 Black Editor is a desktop content tool for the Blackhole site. It is built for creating, editing, and managing blog content in one place while synchronizing posts with GitHub and hosting images on Azure Blob Storage.
 
