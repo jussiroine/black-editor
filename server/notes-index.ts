@@ -229,15 +229,23 @@ export interface NotesIndex {
 export class NotesIndexCache {
   private current?: NotesIndex;
   private building?: { sha: string; promise: Promise<NotesIndex> };
+  private stale = false;
 
   constructor(
     private branch: string,
     private urls: SiteUrls,
   ) {}
 
+  /** Force a rebuild on the next get(), even if the head looks unchanged (after a publish). Blob texts are kept. */
+  invalidate(): void {
+    this.stale = true;
+    this.building = undefined;
+  }
+
   async get(gh: GitHubClient): Promise<NotesIndex> {
     const head = await fetchHeadSha(gh, this.branch);
-    if (this.current?.headSha === head) return this.current;
+    if (this.current?.headSha === head && !this.stale) return this.current;
+    this.stale = false;
     if (this.building?.sha !== head) {
       const promise = this.build(gh, head).then(
         (index) => {

@@ -1,6 +1,11 @@
 /* Black Editor UI. Uses the site's tokens (tokens.css); no UI framework. */
 
 *, *::before, *::after { box-sizing: border-box; }
+:root {
+  /* Warnings: the one amber pair already used by .badge-warn, named once. */
+  --warn:    light-dark(#8A4B00, #F5C27A);
+  --warn-bg: light-dark(#FFF4E5, #3A2A12);
+}
 html { scrollbar-color: var(--field-line) var(--bg); }
 body {
   margin: 0;
@@ -29,14 +34,28 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .brand:hover { color: var(--text); }
 .topbar-meta { display: flex; gap: 16px; align-items: center; color: var(--text-2); font-size: 14px; flex-wrap: wrap; justify-content: flex-end; }
 .main { width: 100%; max-width: 960px; margin: 0 auto; padding: 24px var(--pad) 64px; }
+.main-wide { max-width: 1280px; padding-top: 0; }
 
 .btn {
   font: inherit; font-size: 14px; cursor: pointer;
   padding: 6px 12px; border-radius: 6px;
   border: 1px solid var(--accent); background: var(--accent); color: var(--bg);
 }
+.btn:hover { background: var(--accent-2); border-color: var(--accent-2); color: var(--bg); }
+.btn:disabled { opacity: 0.55; cursor: default; }
+a.btn { display: inline-block; text-decoration: none; }
 .btn-ghost { background: transparent; color: var(--text-2); border-color: var(--field-line); }
-.btn-ghost:hover { color: var(--text); border-color: var(--text-3); }
+.btn-ghost:hover { background: transparent; color: var(--text); border-color: var(--text-3); }
+.btn-small { font-size: 13px; padding: 3px 10px; }
+.btn-danger { background: var(--text); border-color: var(--text); color: var(--bg); }
+.btn-danger:hover { background: var(--text-2); border-color: var(--text-2); }
+.icon-btn {
+  font: inherit; font-size: 22px; line-height: 1; cursor: pointer;
+  width: 36px; height: 36px; border-radius: 6px; border: 0;
+  background: transparent; color: var(--text-2);
+}
+.icon-btn:hover { background: var(--code-bg); color: var(--text); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .field {
   font: inherit; color: var(--text);
   background: var(--field); border: 1px solid var(--field-line); border-radius: 6px;
@@ -48,7 +67,7 @@ code { font-family: var(--mono); font-size: 0.9em; }
 /* Browser */
 .browser-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
 .browser-head h1 { font-size: 24px; letter-spacing: -0.01em; }
-.browser-head .btn { margin-left: auto; }
+.browser-actions { margin-left: auto; display: flex; gap: 8px; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .search { flex: 1 1 260px; }
 .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 20px; }
@@ -71,20 +90,46 @@ code { font-family: var(--mono); font-size: 0.9em; }
   font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
   padding: 1px 6px; border-radius: 4px; background: var(--tint); color: var(--tint-text);
 }
-.badge-warn { background: light-dark(#FFF4E5, #3A2A12); color: light-dark(#8A4B00, #F5C27A); }
+.badge-warn { background: var(--warn-bg); color: var(--warn); }
+.badge-edit { background: transparent; color: var(--accent); border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent); padding: 0 5px; }
 
-/* Note view */
-.note-view { display: grid; gap: 16px; }
-.note-view-head { display: grid; gap: 8px; }
-.note-view-head h1 { font-size: 26px; letter-spacing: -0.01em; line-height: 1.25; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
-.links { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; }
-.issues { margin: 0; padding-left: 20px; color: light-dark(#8A4B00, #F5C27A); font-size: 14px; }
-.source {
-  margin: 0; padding: 16px; overflow: auto;
-  background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
-  font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2;
+/* Drafts (browser) */
+.drafts { margin-bottom: 28px; }
+.section-h { font-size: 15px; font-weight: 650; margin-bottom: 8px; display: flex; gap: 8px; align-items: baseline; }
+.draft-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.draft-row { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--rule); padding-right: 4px; }
+.draft-main { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 10px 8px; color: inherit; text-decoration: none; border-radius: 6px; }
+.draft-main:hover { background: var(--code-bg); color: inherit; }
+.drafts-more { margin-top: 8px; }
+.confirm { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text-2); white-space: nowrap; }
+
+/* Dialog */
+.dialog {
+  padding: 0; border: 1px solid var(--rule); border-radius: 10px;
+  background: var(--bg); color: var(--text);
+  width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 48px);
+}
+.dialog::backdrop { background: color-mix(in oklab, var(--bg) 25%, rgb(0 0 0 / 0.55)); }
+.dialog-inner { display: flex; flex-direction: column; max-height: calc(100dvh - 50px); }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 12px 8px 20px; }
+.dialog-head h2 { font-size: 17px; font-weight: 650; letter-spacing: -0.005em; }
+.dialog-body { padding: 4px 20px 16px; overflow: auto; display: grid; gap: 12px; align-content: start; }
+.dialog-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding: 12px 20px; border-top: 1px solid var(--rule); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 14px; align-items: baseline; }
+.kv dt { color: var(--text-3); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.kv .field { width: 100%; }
+@media (max-width: 480px) {
+  .kv { grid-template-columns: 1fr; gap: 2px; }
+  .kv dd { margin-bottom: 8px; }
 }
 
+/* Shared bits */
+.links { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; }
+.issues { margin: 0; padding-left: 20px; color: var(--warn); font-size: 14px; display: grid; gap: 4px; }
+
 @media (max-width: 600px) {
+  :root { --pad: 16px; }
   .topbar-meta > span:first-child { display: none; }
+  .browser-head { flex-wrap: wrap; }
 }

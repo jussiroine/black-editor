@@ -1,6 +1,7 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import type { NoteSummary, NotesIndexResponse, TopicInfo } from '@shared/types';
-import { navigate } from '../route';
+import { linkTo, notePath } from '../route';
+import { DraftsSection, useDrafts } from './DraftsSection';
 import { fmtDate } from './format';
 
 type SortKey = 'newest' | 'oldest' | 'title' | 'longest';
@@ -73,19 +74,40 @@ export function NotesBrowser({
   }, [index.notes, deferredQuery, topic, year, sort]);
 
   const drafts = index.notes.filter((n) => n.draft).length;
+  const editing = useDrafts();
+  const edited = useMemo(() => new Set((editing.drafts ?? []).filter((d) => !d.isNew).map((d) => d.path)), [editing.drafts]);
 
   return (
-    <section aria-labelledby="notes-h">
+    <section aria-labelledby="notes-h" className="browser">
       <div className="browser-head">
         <h1 id="notes-h">Notes</h1>
         <span className="muted">
           {visible.length === index.notes.length ? `${index.notes.length} notes` : `${visible.length} of ${index.notes.length}`}
           {drafts > 0 && ` · ${drafts} drafts`} · <code title={index.headSha}>{index.headSha.slice(0, 7)}</code>
         </span>
-        <button type="button" className="btn btn-ghost" onClick={onRefresh}>
-          Refresh
-        </button>
+        <span className="browser-actions">
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => {
+              onRefresh();
+              editing.reload();
+            }}
+          >
+            Refresh
+          </button>
+          <a className="btn" href="/new" onClick={linkTo('/new')}>
+            New note
+          </a>
+        </span>
       </div>
+
+      <DraftsSection
+        index={index}
+        drafts={editing.drafts}
+        error={editing.error}
+        onDeleted={(id) => editing.setDrafts((cur) => cur?.filter((d) => d.id !== id))}
+      />
 
       <div className="filters">
         <input
@@ -137,18 +159,11 @@ export function NotesBrowser({
         <ul className="notes" role="list">
           {visible.map((n) => (
             <li key={n.path}>
-              <a
-                className="note-row"
-                href={`/notes/${encodeURIComponent(n.id)}`}
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-                  e.preventDefault();
-                  navigate(`/notes/${encodeURIComponent(n.id)}`);
-                }}
-              >
+              <a className="note-row" href={notePath(n.id)} onClick={linkTo(notePath(n.id))}>
                 <span className="note-title">
                   {n.title}
                   {n.draft && <span className="badge">Draft</span>}
+                  {edited.has(n.path) && <span className="badge badge-edit">Edited</span>}
                   {n.issues.length > 0 && (
                     <span className="badge badge-warn" title={n.issues.join('\n')}>
                       {n.issues.length} issue{n.issues.length > 1 ? 's' : ''}

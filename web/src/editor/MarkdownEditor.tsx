@@ -1,8 +1,16 @@
-import { forwardRef, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { EditorView } from '@codemirror/view';
+import { COMMANDS, insertImageCommand } from './commands';
+import { uploadImages } from './paste';
+import { createEditorState, langConf, languageExtension, modeConf, modeExtension, type EditorCallbacks } from './setup';
+import { Toolbar } from './Toolbar';
+import './editor.css';
 
 /**
- * CONTRACT (stub). The real implementation is CodeMirror 6 with an Obsidian-style live preview.
- * The exported names and props below are the interface the editor page uses: keep them stable.
+ * The note body editor: CodeMirror 6 with an Obsidian-style live preview ('live') or plain
+ * highlighted markdown ('source'). The document is always the exact markdown text; the live mode
+ * only decorates it. The exported names and props below are the interface the editor page uses:
+ * keep them stable.
  */
 
 export type EditorMode = 'live' | 'source';
@@ -54,22 +62,113 @@ export interface MarkdownEditorProps {
   className?: string;
 }
 
-export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function MarkdownEditor(
-  { value, docKey, onChange, className },
-  ref,
-) {
-  const ta = useRef<HTMLTextAreaElement>(null);
-  const insert = (text: string) => {
-    const el = ta.current;
-    if (!el) return;
-    el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end');
-    onChange(el.value);
+export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function MarkdownEditor(props, ref) {
+  const { docKey, mode, mdx = false, toolbar = true, toolbarExtra, className } = props;
+  const host = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const latest = useRef(props);
+  latest.current = props;
+
+  // Callbacks read the latest props, so the extensions never need rebuilding for them.
+  const callbacks = useRef<EditorCallbacks>({
+    onChange: (text) => latest.current.onChange(text),
+    toggleMode: () => {
+      const p = latest.current;
+      p.onModeChange?.(p.mode === 'live' ? 'source' : 'live');
+    },
+    upload: (file) => latest.current.uploadImage(file),
+    onError: (file, error) => latest.current.onUploadError?.(file, error),
+  }).current;
+
+  // What the current EditorState was configured with, so the effects below only reconfigure on change.
+  const applied = useRef({ mode, mdx });
+  const makeState = () => {
+    const p = latest.current;
+    applied.current = { mode: p.mode, mdx: p.mdx ?? false };
+    return createEditorState(p.value, { ...applied.current, callbacks });
   };
-  useImperativeHandle(ref, () => ({
-    focus: () => ta.current?.focus(),
-    insertText: insert,
-    insertImage: (url, alt = '') => insert(`\n![${alt}](${url})\n`),
-    command: () => undefined,
-  }));
-  return <textarea key={docKey} ref={ta} className={className} defaultValue={value} onChange={(e) => onChange(e.target.value)} />;
+
+  // One EditorView per mount.
+  useEffect(() => {
+    const view = new EditorView({ state: makeState(), parent: host.current! });
+    viewRef.current = view;
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Another note: a fresh state (document, selection and undo history).
+  const shownKey = useRef(docKey);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || shownKey.current === docKey) return;
+    shownKey.current = docKey;
+    view.setState(makeState());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docKey]);
+
+  useEffect(() => {
+    if (!viewRef.current || applied.current.mode === mode) return;
+    applied.current.mode = mode;
+    viewRef.current.dispatch({ effects: modeConf.reconfigure(modeExtension(mode)) });
+  }, [mode]);
+
+  useEffect(() => {
+    if (!viewRef.current || applied.current.mdx === mdx) return;
+    applied.current.mdx = mdx;
+    viewRef.current.dispatch({ effects: langConf.reconfigure(languageExtension(mdx)) });
+  }, [mdx]);
+
+  const runCommand = (name: EditorCommandName) => {
+    const view = viewRef.current;
+    if (!view) return;
+    COMMANDS[name](view);
+    view.focus();
+  };
+
+  const pickImages = (files: File[]) => {
+    const view = viewRef.current;
+    if (!view) return;
+    void uploadImages(view, files, view.state.selection.main.head, callbacks);
+    view.focus();
+  };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => viewRef.current?.focus(),
+      insertText: (text) => {
+        const view = viewRef.current;
+        if (!view) return;
+        view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input' });
+      },
+      insertImage: (url, alt = '') => {
+        const view = viewRef.current;
+        if (!view) return;
+        insertImageCommand(url, alt)(view);
+      },
+      command: runCommand,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  return (
+    <div className={`be-editor be-editor--${mode}${className ? ' ' + className : ''}`}>
+      {toolbar && (
+        <Toolbar
+          mode={mode}
+          onCommand={runCommand}
+          onImages={pickImages}
+          onMode={(m) => {
+            if (m !== latest.current.mode) latest.current.onModeChange?.(m);
+          }}
+          extra={toolbarExtra}
+        />
+      )}
+      <div className="be-editor__host" ref={host} />
+    </div>
+  );
 });

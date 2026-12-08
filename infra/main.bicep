@@ -90,6 +90,12 @@ param devSiteUrl string = 'https://blackhole-dev.azurewebsites.net'
 @description('Production site URL.')
 param prodSiteUrl string = 'https://jussiroine.com'
 
+@description('Author and committer of notes the editor publishes. Empty name and email: GitHub attributes commits to the GitHub App.')
+param commitAuthorName string = 'Jussi Roine'
+
+@description('Commit author email: the account\'s public GitHub noreply address.')
+param commitAuthorEmail string = '1768944+jussiroine@users.noreply.github.com'
+
 var resourceGroupName = 'black-editor'
 var webAppName = 'black-editor'
 var imagesContainer = 'img'
@@ -124,6 +130,8 @@ module app 'modules/app.bicep' = {
     deployWorkflow: deployWorkflow
     devSiteUrl: devSiteUrl
     prodSiteUrl: prodSiteUrl
+    commitAuthorName: commitAuthorName
+    commitAuthorEmail: commitAuthorEmail
   }
 }
 

@@ -6,8 +6,11 @@ import { ERR_GITHUB_APP_NOT_CONFIGURED } from '@shared/api';
 import type { NoteFileResponse, NotesIndexResponse, PublicConfig } from '@shared/types';
 import { authMiddleware, csrfMiddleware, type AppEnv } from './auth';
 import type { Config } from './config';
+import { draftRoutes, type DraftStore } from './drafts';
 import { GitHubAppNotConfigured, type GitHubProvider } from './github';
+import { DEV_IMAGES_PATH, devImageRoutes, imageRoutes, MemoryImageStore, type ImageStore } from './images';
 import { NotesIndexCache } from './notes-index';
+import { deployRoutes, publishRoutes } from './publish';
 import type { SecretStore } from './secrets';
 import { setupRoutes } from './setup';
 
@@ -15,6 +18,8 @@ export interface AppDeps {
   cfg: Config;
   secrets: SecretStore;
   github: GitHubProvider;
+  drafts: DraftStore;
+  images: ImageStore;
   version: string;
   /** Git commit the build came from (dist/build.json, written by CI). */
   commit?: string;
@@ -47,7 +52,7 @@ function securityHeaders(cfg: Config): Record<string, string> {
   };
 }
 
-export function createApp({ cfg, secrets, github, version, commit, webRoot }: AppDeps) {
+export function createApp({ cfg, secrets, github, drafts, images, version, commit, webRoot }: AppDeps) {
   const app = new Hono<AppEnv>();
   const headers = securityHeaders(cfg);
   const index = new NotesIndexCache(cfg.branch, cfg);
@@ -78,6 +83,7 @@ export function createApp({ cfg, secrets, github, version, commit, webRoot }: Ap
     c.json<PublicConfig>({
       repo: cfg.repoFullName,
       branch: cfg.branch,
+      siteBranchIsProd: cfg.branch === 'master',
       publicBaseUrl: cfg.publicBaseUrl,
       prodSiteUrl: cfg.prodSiteUrl,
       devSiteUrl: cfg.devSiteUrl,
@@ -100,6 +106,12 @@ export function createApp({ cfg, secrets, github, version, commit, webRoot }: Ap
     c.header('Cache-Control', 'no-store');
     return c.json<NoteFileResponse>({ id, path: file.path, blobSha: file.blobSha, headSha: idx.headSha, text: file.text });
   });
+
+  app.route('/api/drafts', draftRoutes(drafts));
+  app.route('/api/images', imageRoutes(images));
+  if (!cfg.production && images instanceof MemoryImageStore) app.route(DEV_IMAGES_PATH, devImageRoutes(images));
+  app.route('/api/publish', publishRoutes({ cfg, github, index, drafts }));
+  app.route('/api/deploys', deployRoutes(github, cfg));
 
   app.all('/api/*', (c) => c.json({ error: 'not-found' }, 404));
 

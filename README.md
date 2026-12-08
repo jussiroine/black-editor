@@ -29,13 +29,23 @@ Browser (React SPA)                          black-editor Web App (Linux, Node 2
 ### Repository layout
 
 ```
-server/            Hono API on Node 24: config, auth, GitHub App, notes index, setup flow
+server/            Hono API on Node 24: config, auth, GitHub App, notes index, drafts, images, publishing, setup flow
 web/               Vite + React 19 SPA (web/src: App, browser/, later editor/, frontmatter/, preview/, media/, publish/)
 shared/            Types and API contract shared by server and web
 vendor/blackhole/  git submodule: the site repo (schema, helpers, styles)
 infra/             Bicep (main.bicep + modules/) and deploy.sh
 .github/workflows/deploy.yml   Build, test and deploy to the web app
 ```
+
+### API
+
+The contract is [`shared/api.ts`](shared/api.ts) (endpoints) and [`shared/types.ts`](shared/types.ts) (bodies). Everything under `/api` except `/api/health` needs sign-in, and every non-GET needs the CSRF header.
+
+- **Notes:** `GET /api/notes` (index of `src/content/blog` on the site branch, cached by head commit), `GET /api/notes/:id`.
+- **Drafts:** `GET/PUT/DELETE /api/drafts/:id`, `GET /api/drafts`. JSON blobs `drafts/<id>.json` in the private `editor-drafts` container; the server stamps `updatedAt` and keeps `lastPublish`.
+- **Images:** `POST /api/images` (multipart). The format is detected from the bytes: JPEG, PNG, GIF, WebP and AVIF only (no SVG), 20 MB at most. The server auto-orients, scales to 2,400 px wide at most, strips all metadata (EXIF, GPS, XMP, ICC) and keeps animation, then stores `img/<yyyy>/<mm>/<slug>[-n].<ext>` without ever overwriting, with a one-year immutable `Cache-Control`. `GET /api/images?prefix=yyyy/mm/` lists a month, newest first.
+- **Publishing:** `POST /api/publish` validates the path and the front matter against the site's schema (422), refuses a stale `baseSha` with the current file (409), and commits one file through the contents API as `Note: <title>` or `Update: <title>`. Target `site` commits to `GITHUB_BRANCH`: on `master` the push deploys prod, otherwise the server dispatches a dev deploy of that branch. Target `dev` force-resets `editor/<note id>` to the branch head, commits there and dispatches a dev deploy of it.
+- **Deploy status:** `GET /api/deploys/:correlation` finds the workflow run (by commit for a prod push, by the `[correlation]` in the run name for a dispatch) and returns its steps.
 
 ## Local development
 
@@ -60,9 +70,12 @@ DEV_USER_NAME=Jussi
 GITHUB_TOKEN=github_pat_...
 # Optional: a Key Vault to use; without it, secrets live in memory.
 # KEY_VAULT_URL=https://kv-black-editor-xxxx.vault.azure.net/
+# Optional: use the real drafts and images containers; without it, both live in memory
+# and uploaded images are served from /api/dev-images/.
+# DEV_AZURE_STORAGE=1
 ```
 
-Storage calls use `DefaultAzureCredential`, so `az login` gives the dev server your own identity (you need *Storage Blob Data Contributor* on the containers you touch).
+With `DEV_AZURE_STORAGE=1`, storage calls use `DefaultAzureCredential`, so `az login` gives the dev server your own identity (you need *Storage Blob Data Contributor* on the containers you touch). Publishing always goes to the real repository and branch: with a token that can write, `POST /api/publish` commits and starts deploys.
 
 Other commands:
 

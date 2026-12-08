@@ -1,0 +1,351 @@
+/* Black Editor: the markdown editor. Everything draws from the site's tokens (tokens.css), so light
+   and dark follow light-dark(). Type, rules and radii follow vendor/blackhole/DESIGN.md and the
+   site's .prose rules: one 680px column, system sans, one blue, hairlines, no shadows.
+   Selectors start with `.be-editor .cm-editor` to outrank CodeMirror's injected base theme. */
+
+.be-editor {
+  --be-marker: 1.45em;                                            /* list marker column */
+  --be-code-ground: color-mix(in oklab, var(--text-3) 7%, transparent); /* ≈ --code-bg, but lets the selection show through */
+  --be-hang: 16px;                                                /* framed blocks hang into the gutter */
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ---------- Toolbar ---------- */
+
+.be-tb {
+  position: sticky;
+  top: var(--be-sticky-top, 0px);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 49px;
+  padding: 6px max(var(--pad), calc((100% - var(--col)) / 2 - var(--be-hang)));
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+}
+.be-tb__scroll {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.be-tb__scroll::-webkit-scrollbar { display: none; }
+.be-tb__group { display: flex; gap: 2px; flex: none; }
+.be-tb__group + .be-tb__group { margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--rule); }
+.be-tb__btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: 600 14px/1 var(--sans);
+  cursor: pointer;
+}
+.be-tb__btn:hover { background: var(--code-bg); color: var(--text); }
+.be-tb__btn:active { background: color-mix(in oklab, var(--text) 9%, var(--bg)); }
+.be-tb__glyph { font-size: 14px; letter-spacing: -0.01em; }
+.be-tb__glyph--b { font-size: 16px; font-weight: 750; }
+.be-tb__glyph--i { font-size: 16px; font-style: italic; font-weight: 500; font-family: Georgia, "Times New Roman", serif; }
+.be-tb__glyph--s { font-size: 16px; font-weight: 500; text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.be-tb__end { display: flex; align-items: center; gap: 8px; flex: none; }
+.be-tb__modes { display: inline-flex; padding: 3px; border: 1px solid var(--rule); border-radius: 9px; }
+.be-tb__mode {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: 13px/1 var(--sans);
+  cursor: pointer;
+}
+.be-tb__mode:hover { color: var(--text); }
+.be-tb__mode[aria-pressed="true"] { background: var(--code-bg); color: var(--text); font-weight: 600; }
+.be-tb button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+/* ---------- Frame ---------- */
+
+.be-editor__host { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.be-editor .cm-editor { flex: 1 1 auto; min-height: 0; background: var(--bg); color: var(--text); }
+.be-editor .cm-editor.cm-focused { outline: none; }
+.be-editor .cm-editor .cm-scroller { font-family: var(--sans); line-height: 1.7; }
+.be-editor .cm-editor .cm-content {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(var(--col) + 2 * var(--pad));
+  margin-inline: auto;
+  padding: 36px var(--pad) max(30vh, 120px);
+  font-size: 18px;
+  caret-color: var(--accent);
+  overflow-wrap: break-word;
+}
+.be-editor .cm-editor .cm-line { padding: 0; }
+.be-editor .cm-editor .cm-cursor,
+.be-editor .cm-editor .cm-dropCursor { border-left: 2px solid var(--accent); margin-left: -1px; }
+.be-editor .cm-editor .cm-selectionBackground,
+.be-editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--selection); }
+.be-editor .cm-editor .cm-content ::selection { background: transparent; }
+.be-editor .cm-editor .cm-placeholder { color: var(--text-3); }
+
+/* ---------- Source mode: plain markdown, mono ---------- */
+
+.be-editor .cm-editor.cm-mode-source .cm-scroller { font-family: var(--mono); line-height: 1.65; }
+.be-editor .cm-editor.cm-mode-source .cm-content { font-size: 14.5px; tab-size: 4; }
+.be-editor .cm-editor.cm-mode-source .md-heading { font-weight: 700; }
+.be-editor .cm-editor.cm-mode-source .md-link { color: var(--accent); }
+.be-editor .cm-editor.cm-mode-source .md-quote { color: var(--text-2); }
+.be-editor .cm-editor.cm-mode-source .md-meta { color: var(--text-2); }
+.be-editor .cm-editor.cm-mode-source .cm-md-uploading { color: var(--text-3); }
+
+/* ---------- Syntax colours (both modes) ---------- */
+
+.be-editor .cm-editor .tok-key { color: var(--tok-key); }
+.be-editor .cm-editor .tok-str { color: var(--tok-str); }
+.be-editor .cm-editor .tok-com { color: var(--tok-com); font-style: italic; }
+.be-editor .cm-editor .tok-pun { color: var(--tok-punct); }
+.be-editor .cm-editor .md-em { font-style: italic; }
+.be-editor .cm-editor .md-strong { font-weight: 650; }
+.be-editor .cm-editor .md-strike { text-decoration: line-through; text-decoration-color: var(--text-3); }
+.be-editor .cm-editor .md-mark,
+.be-editor .cm-editor .md-url,
+.be-editor .cm-editor .md-label { color: var(--text-3); text-decoration: none; font-style: normal; font-weight: 400; }
+/* Link titles are prose, not code: keep String Green inside code only. */
+.be-editor .cm-editor .md-link.tok-str { color: var(--text-3); }
+
+/* ---------- Live mode ---------- */
+
+/* Headings: the site's prose scale (a body # is demoted to h2 on the site; shown a step larger here). */
+.be-editor .cm-editor .cm-line.cm-md-h { color: var(--text); font-weight: 700; }
+.be-editor .cm-editor .cm-line.cm-md-h1 { padding-top: 0.25em; font-size: 31px; line-height: 1.22; letter-spacing: -0.022em; }
+.be-editor .cm-editor .cm-line.cm-md-h2 { padding-top: 0.4em; font-size: 24px; line-height: 1.3; letter-spacing: -0.014em; }
+.be-editor .cm-editor .cm-line.cm-md-h3 { padding-top: 0.3em; font-size: 19px; line-height: 1.4; font-weight: 650; letter-spacing: -0.008em; }
+.be-editor .cm-editor .cm-line.cm-md-h4 { padding-top: 0.2em; font-size: 17px; font-weight: 650; }
+.be-editor .cm-editor .cm-line.cm-md-setext-mark { color: var(--text-3); font-size: 14px; }
+.be-editor .cm-editor.cm-mode-live .cm-md-h .md-mark { font-weight: 400; }
+
+/* Inline */
+.be-editor .cm-editor .cm-md-inline-code {
+  padding: 0.12em 0.36em;
+  border-radius: 5px;
+  background: var(--be-code-ground);
+  font-family: var(--mono);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+.be-editor .cm-editor .cm-md-inline-code .md-mark { color: var(--text-3); }
+.be-editor .cm-editor .cm-md-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  overflow-wrap: anywhere;
+}
+.be-editor .cm-editor .cm-md-link .md-mark,
+.be-editor .cm-editor .cm-md-link .md-url,
+.be-editor .cm-editor .cm-md-link.md-url { color: var(--accent); }
+.be-editor .cm-editor.cm-mode-live .md-link .md-url { color: var(--text-3); }
+.be-editor .cm-editor .cm-md-html-inline { font-family: var(--mono); font-size: 0.85em; color: var(--text-2); }
+
+/* Lists: a marker column and a hanging indent, so wrapped lines align with the item's text. */
+.be-editor .cm-editor .cm-line.cm-md-li {
+  padding-left: calc(var(--be-depth, 0) * var(--be-marker) + var(--be-marker));
+  text-indent: calc(-1 * var(--be-marker));
+}
+.be-editor .cm-editor .cm-line.cm-md-li-cont { padding-left: calc(var(--be-depth, 1) * var(--be-marker)); }
+.be-editor .cm-editor .cm-md-li-prefix {
+  box-sizing: border-box;
+  display: inline-block;
+  min-width: var(--be-marker);
+  text-indent: 0;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+.be-editor .cm-editor .cm-md-li-bullet { padding-left: 0.3em; }
+.be-editor .cm-editor .cm-md-li-number { padding-right: 0.3em; }
+.be-editor .cm-editor .cm-md-task {
+  width: 1.05em;
+  height: 1.05em;
+  margin: 0 0 0 0.05em;
+  vertical-align: -0.16em;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.be-editor .cm-editor .cm-line.cm-md-li-done { color: var(--text-2); }
+.be-editor .cm-editor .cm-line.cm-md-li-src .md-mark { color: var(--text-3); }
+
+/* Blockquote */
+.be-editor .cm-editor .cm-line.cm-md-quote {
+  padding-left: 20px;
+  border-left: 3px solid var(--rule);
+  color: var(--text-2);
+}
+
+/* Horizontal rule */
+.be-editor .cm-editor .cm-md-hr {
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  vertical-align: middle;
+  background: var(--rule);
+}
+
+/* Fenced and indented code: a framed block that hangs into the gutter like the site's .code. */
+.be-editor .cm-editor .cm-line.cm-md-code {
+  margin-inline: calc(-1 * var(--be-hang));
+  padding-inline: calc(var(--be-hang) - 1px);
+  border-inline: 1px solid var(--rule);
+  background: var(--be-code-ground);
+  font-family: var(--mono);
+  font-size: 14.5px;
+  line-height: 1.65;
+  tab-size: 2;
+  overflow-wrap: anywhere;
+}
+.be-editor .cm-editor .cm-line.cm-md-code-first { padding-top: 10px; border-top: 1px solid var(--rule); border-radius: 10px 10px 0 0; }
+.be-editor .cm-editor .cm-line.cm-md-code-last { padding-bottom: 10px; border-bottom: 1px solid var(--rule); border-radius: 0 0 10px 10px; }
+.be-editor .cm-editor .cm-line.cm-md-code-first.cm-md-code-last { border-radius: 10px; }
+.be-editor .cm-editor .cm-line.cm-md-fence { color: var(--text-3); }
+.be-editor .cm-editor .cm-line.cm-md-fence-hidden { font-family: var(--sans); font-size: 13px; line-height: 1.6; }
+.be-editor .cm-editor .cm-line.cm-md-code-first.cm-md-fence-hidden { padding-top: 6px; padding-bottom: 2px; }
+.be-editor .cm-editor .cm-line.cm-md-code-last.cm-md-fence-hidden { padding-top: 0; padding-bottom: 6px; font-size: 8px; line-height: 1; }
+.be-editor .cm-editor .cm-md-code-info { color: var(--text-3); }
+.be-editor .cm-editor.cm-mode-live .cm-md-code .md-mono { font-family: inherit; }
+
+/* Tables (widget off-cursor, source on-cursor) */
+.be-editor .cm-editor .cm-md-table {
+  margin: 4px calc(-1 * var(--be-hang));
+  overflow-x: auto;
+  font-family: var(--sans);
+  cursor: text;
+}
+.be-editor .cm-editor .cm-md-table table { width: 100%; border-collapse: collapse; font-size: 15.5px; line-height: 1.5; }
+.be-editor .cm-editor .cm-md-table th,
+.be-editor .cm-editor .cm-md-table td { padding: 10px 16px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.be-editor .cm-editor .cm-md-table th { font-size: 13.5px; font-weight: 600; color: var(--text-3); }
+.be-editor .cm-editor .cm-md-table td:first-child { white-space: nowrap; }
+.be-editor .cm-editor .cm-md-table code { padding: 0.12em 0.36em; border-radius: 5px; background: var(--code-bg); font-family: var(--mono); font-size: 0.85em; }
+.be-editor .cm-editor .cm-md-table strong { font-weight: 650; }
+.be-editor .cm-editor .cm-md-table a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+.be-editor .cm-editor .cm-md-table img { max-width: 120px; height: auto; border-radius: 5px; vertical-align: middle; }
+.be-editor .cm-editor .cm-line.cm-md-table-src { font-family: var(--mono); font-size: 14.5px; line-height: 1.65; }
+
+/* Images */
+/* In place, the widget is an inline-block filling at most the column, so CodeMirror's zero-width
+   cursor buffers around it share its line box instead of adding empty lines. */
+.be-editor .cm-editor .cm-md-image { display: inline-block; max-width: 100%; padding-block: 6px; vertical-align: top; text-indent: 0; line-height: 0; }
+.be-editor .cm-editor .cm-md-image--below { display: block; }
+.be-editor .cm-editor .cm-md-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.be-editor .cm-editor .cm-md-image--below { padding: 4px 0 12px; }
+.be-editor .cm-editor .cm-md-image--pending,
+.be-editor .cm-editor .cm-md-image-missing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 1px dashed var(--field-line);
+  border-radius: 10px;
+  color: var(--text-3);
+  font: 14.5px/1.4 var(--sans);
+}
+.be-editor .cm-editor .cm-md-image--pending { display: block; width: fit-content; }
+.be-editor .cm-editor .cm-md-image--broken { line-height: 1.4; }
+.be-editor .cm-editor .cm-md-image-missing svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; flex: none; }
+
+/* HTML, MDX and link definitions stay source */
+.be-editor .cm-editor .cm-line.cm-md-html,
+.be-editor .cm-editor .cm-line.cm-md-linkref { font-family: var(--mono); font-size: 14.5px; line-height: 1.65; color: var(--text-2); }
+
+/* ---------- Search panel ---------- */
+
+.be-editor .cm-editor .cm-panels { background: var(--bg); color: var(--text); font-family: var(--sans); }
+.be-editor .cm-editor .cm-panels-bottom { border-top: 1px solid var(--rule); }
+.be-editor .cm-editor .cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: calc(var(--col) + 2 * var(--pad));
+  margin-inline: auto;
+  padding: 10px var(--pad) 12px;
+  font-size: 13px;
+}
+.be-editor .cm-editor .cm-search br { flex-basis: 100%; height: 0; content: ""; }
+.be-editor .cm-editor .cm-search label { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 13px; }
+.be-editor .cm-editor .cm-search input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+.be-editor .cm-editor .cm-textfield {
+  height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--text);
+  font: 14px var(--sans);
+}
+.be-editor .cm-editor .cm-textfield:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+.be-editor .cm-editor .cm-button {
+  height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: none;
+  background-image: none;
+  color: var(--text-2);
+  font: 13px var(--sans);
+  cursor: pointer;
+}
+.be-editor .cm-editor .cm-button:hover { background: var(--code-bg); color: var(--text); }
+.be-editor .cm-editor .cm-search [name="close"] {
+  position: static;
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: 18px;
+  cursor: pointer;
+}
+.be-editor .cm-editor .cm-search [name="close"]:hover { background: var(--code-bg); color: var(--text); }
+.be-editor .cm-editor .cm-searchMatch { background: color-mix(in oklab, var(--accent) 16%, transparent); border-radius: 2px; }
+.be-editor .cm-editor .cm-searchMatch-selected { background: color-mix(in oklab, var(--accent) 34%, transparent); }
+
+/* ---------- Phone ---------- */
+
+@media (max-width: 640px) {
+  .be-editor { --pad: 20px; --be-hang: var(--pad); }
+  .be-editor .cm-editor .cm-content { padding-top: 24px; font-size: 17px; }
+  .be-editor .cm-editor .cm-line.cm-md-h1 { font-size: 27px; }
+  .be-editor .cm-editor .cm-line.cm-md-code { border-inline: 0; padding-inline: var(--pad); }
+  .be-editor .cm-editor .cm-line.cm-md-code-first,
+  .be-editor .cm-editor .cm-line.cm-md-code-last { border-radius: 0; }
+  .be-tb { padding-inline: 12px; gap: 8px; }
+  /* The formatting buttons scroll sideways; fade the edge so the overflow reads as scrollable. */
+  .be-tb__scroll { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); padding-right: 24px; }
+  .be-tb__btn { width: 34px; height: 34px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .be-editor * { transition: none !important; }
+}

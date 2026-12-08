@@ -43,6 +43,19 @@ describe('config', () => {
     expect(cfg.production).toBe(false);
     expect(cfg.allowedUserOids).toEqual(['x']);
     expect(cfg.repoFullName).toBe('jussiroine/blackhole');
+    expect(cfg.azureStorage).toBe(false);
+    expect(cfg.commitAuthor).toBeUndefined();
+  });
+  it('uses Azure Storage in production, and in dev only with DEV_AZURE_STORAGE=1', () => {
+    expect(loadConfig(prodEnv).azureStorage).toBe(true);
+    expect(loadConfig({ DEV_AZURE_STORAGE: '1' }).azureStorage).toBe(true);
+  });
+  it('takes the commit author as a pair', () => {
+    const author = { COMMIT_AUTHOR_NAME: 'Jussi Roine', COMMIT_AUTHOR_EMAIL: '1768944+jussiroine@users.noreply.github.com' };
+    expect(loadConfig({ ...prodEnv, ...author }).commitAuthor).toEqual({ name: 'Jussi Roine', email: author.COMMIT_AUTHOR_EMAIL });
+    expect(() => loadConfig({ ...prodEnv, COMMIT_AUTHOR_NAME: 'Jussi Roine' })).toThrow(/COMMIT_AUTHOR_EMAIL/);
+    expect(() => loadConfig({ COMMIT_AUTHOR_EMAIL: 'x@example.com' })).toThrow(/COMMIT_AUTHOR_NAME/);
+    expect(() => loadConfig({ ...prodEnv, ...author, COMMIT_AUTHOR_EMAIL: 'not-an-email' })).toThrow(/COMMIT_AUTHOR_EMAIL/);
   });
 });
 

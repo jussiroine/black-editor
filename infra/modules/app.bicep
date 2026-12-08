@@ -21,6 +21,9 @@ param githubBranch string
 param deployWorkflow string
 param devSiteUrl string
 param prodSiteUrl string
+@description('Commit author for publishes; leave both empty to let GitHub attribute commits to the app.')
+param commitAuthorName string
+param commitAuthorEmail string
 
 var tenantId = tenant().tenantId
 
@@ -33,6 +36,14 @@ var keyVaultSecretsOfficer = 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
 var easyAuthSecretSetting = 'MICROSOFT_PROVIDER_AUTHENTICATION_SECRET'
 var easyAuthSecretName = 'easyauth-client-secret'
 var keyVaultUri = 'https://${keyVaultName}${environment().suffixes.keyvaultDns}/'
+
+// Set together or not at all (the server refuses one without the other).
+var commitAuthorSettings = empty(commitAuthorName) || empty(commitAuthorEmail)
+  ? []
+  : [
+      { name: 'COMMIT_AUTHOR_NAME', value: commitAuthorName }
+      { name: 'COMMIT_AUTHOR_EMAIL', value: commitAuthorEmail }
+    ]
 
 var cloudflareRules = [
   for (cidr, i) in cloudflareIpRanges: {
@@ -88,7 +99,7 @@ resource site 'Microsoft.Web/sites@2025-03-01' = {
       ipSecurityRestrictionsDefaultAction: restrictToCloudflare ? 'Deny' : 'Allow'
       scmIpSecurityRestrictionsUseMain: false
       scmIpSecurityRestrictionsDefaultAction: 'Allow'
-      appSettings: [
+      appSettings: concat([
         { name: 'NODE_ENV', value: 'production' }
         { name: 'PUBLIC_BASE_URL', value: 'https://${customDomain}' }
         { name: 'KEY_VAULT_URL', value: keyVaultUri }
@@ -111,7 +122,7 @@ resource site 'Microsoft.Web/sites@2025-03-01' = {
           name: easyAuthSecretSetting
           value: '@Microsoft.KeyVault(SecretUri=${keyVaultUri}secrets/${easyAuthSecretName})'
         }
-      ]
+      ], commitAuthorSettings)
     }
   }
 }

@@ -1,0 +1,362 @@
+import { memo, useId, useRef, useState } from 'react';
+import type { NoteExt, TopicInfo } from '@shared/types';
+import { IMAGE_TYPES } from '@shared/api';
+import type { FrontMatterValue } from '@shared/frontmatter';
+import { ConfirmButton, Field, Switch, TextInput } from './fields';
+import { isoDay, SUMMARY_MAX, todayUtc, type Issue } from './model';
+
+const KNOWN = new Set(['title', 'date', 'summary', 'tags', 'description', 'image', 'draft', 'slug']);
+
+export interface FrontMatterPanelProps {
+  data: Record<string, unknown>;
+  yaml: string;
+  /** YAML parse error: the form is read-only until it is fixed in the YAML tab. */
+  yamlError?: string;
+  issues: Issue[];
+  topics: TopicInfo[];
+  isNew: boolean;
+  /** File name stem and extension (new notes). */
+  stem: string;
+  ext: NoteExt;
+  /** Canonical path /yyyy/mm/id for the current values, and the one the note is live at now. */
+  urlPath: string;
+  liveUrlPath?: string;
+  siteUrl: string;
+  /** The sentence the site shows when summary is empty. */
+  summaryFallback: string;
+  onField(key: string, value: FrontMatterValue): void;
+  onYaml(yaml: string): void;
+  onName(stem: string, ext: NoteExt): void;
+  onPickImage(): void;
+  onUploadImage(file: File): Promise<void>;
+  onDiscard?: () => void;
+  discardLabel?: string;
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+
+export const FrontMatterPanel = memo(function FrontMatterPanel(p: FrontMatterPanelProps) {
+  const [tab, setTab] = useState<'form' | 'yaml'>('form');
+  const uid = useId();
+  const tabs = [
+    { key: 'form' as const, label: 'Details' },
+    { key: 'yaml' as const, label: 'YAML' },
+  ];
+  const errorCount = p.issues.length + (p.yamlError ? 1 : 0);
+
+  return (
+    <section className="fm" aria-label="Front matter">
+      <div className="fm-tabs" role="tablist" aria-label="Front matter view">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            id={`${uid}-tab-${t.key}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            aria-controls={`${uid}-panel-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
+            className="fm-tab"
+            onClick={() => setTab(t.key)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                const next = tab === 'form' ? 'yaml' : 'form';
+                setTab(next);
+                document.getElementById(`${uid}-tab-${next}`)?.focus();
+              }
+            }}
+          >
+            {t.label}
+            {t.key === 'yaml' && p.yamlError && <span className="dot-warn" aria-label="has errors" />}
+          </button>
+        ))}
+        {errorCount > 0 && (
+          <span className="fm-tabs-note" title={[p.yamlError, ...p.issues.map((i) => i.message)].filter(Boolean).join('\n')}>
+            {errorCount} {errorCount === 1 ? 'problem' : 'problems'}
+          </span>
+        )}
+      </div>
+
+      <div id={`${uid}-panel-${tab}`} role="tabpanel" aria-labelledby={`${uid}-tab-${tab}`} className="fm-panel">
+        {tab === 'form' ? <Form {...p} /> : <YamlTab yaml={p.yaml} error={p.yamlError} issues={p.issues} onYaml={p.onYaml} />}
+      </div>
+    </section>
+  );
+});
+
+function Form(p: FrontMatterPanelProps) {
+  const uid = useId();
+  const id = (k: string) => `${uid}-${k}`;
+  const d = p.data;
+  const issue = (field: string) => p.issues.find((i) => i.field === field)?.message;
+  const locked = Boolean(p.yamlError);
+  const date = isoDay(d.date);
+  const summary = str(d.summary);
+  const tags = Array.isArray(d.tags) ? d.tags.map(str) : [];
+  const known = new Set(p.topics.map((t) => t.slug));
+  const extra = Object.keys(d).filter((k) => !KNOWN.has(k));
+  const urlChanged = p.liveUrlPath && p.urlPath && p.urlPath !== p.liveUrlPath;
+
+  if (locked) {
+    return (
+      <div className="fm-locked" role="alert">
+        <p>The front matter has a YAML error, so the fields are paused.</p>
+        <p className="fm-error">{p.yamlError}</p>
+        <p className="fm-hint">Fix it in the YAML tab.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fm-form">
+      <Field label="Title" htmlFor={id('title')} error={issue('title')}>
+        <TextInput id={id('title')} className="fm-title" value={str(d.title)} invalid={!!issue('title')} placeholder="Title" onValue={(v) => p.onField('title', v)} />
+      </Field>
+
+      {p.isNew ? (
+        <Field
+          label="File name"
+          htmlFor={id('name')}
+          error={issue('path')}
+          hint={
+            <>
+              URL <span className="url-preview">{p.urlPath || '/yyyy/mm/…'}</span>. Follows the title until you change it; fixed at the first publish.
+            </>
+          }
+        >
+          <div className="fm-inline">
+            <NameInput id={id('name')} stem={p.stem} onStem={(s) => p.onName(s, p.ext)} invalid={!!issue('path')} />
+            <select className="field" aria-label="File type" value={p.ext} onChange={(e) => p.onName(p.stem, e.target.value as NoteExt)}>
+              <option value="md">.md</option>
+              <option value="mdx">.mdx</option>
+            </select>
+          </div>
+        </Field>
+      ) : (
+        p.urlPath && (
+          <p className="fm-url">
+            <a href={p.siteUrl + (p.liveUrlPath || p.urlPath)} target="_blank" rel="noreferrer">
+              {p.siteUrl.replace(/^https?:\/\//, '')}
+              {p.liveUrlPath || p.urlPath}
+            </a>
+          </p>
+        )
+      )}
+
+      <Field
+        label="Date"
+        htmlFor={id('date')}
+        error={issue('date')}
+        warn={
+          <>
+            {date > todayUtc() && <span>This date is in the future. There is no scheduling: a published note shows right away.</span>}
+            {urlChanged && (
+              <span>
+                {' '}
+                Changes the URL to <span className="url-preview">{p.urlPath}</span>; links to the old one will break.
+              </span>
+            )}
+          </>
+        }
+      >
+        <input
+          id={id('date')}
+          type="date"
+          className="field fm-date"
+          value={date}
+          aria-invalid={!!issue('date') || undefined}
+          onChange={(e) => e.target.value && p.onField('date', e.target.value)}
+        />
+      </Field>
+
+      <Field
+        label="Summary"
+        htmlFor={id('summary')}
+        error={issue('summary')}
+        aside={
+          <span className={summary.length > SUMMARY_MAX ? 'count count-over' : 'count'} aria-live="polite">
+            {summary.length}/{SUMMARY_MAX}
+          </span>
+        }
+        warn={summary.length > SUMMARY_MAX ? 'Longer than one line in lists. Aim for 180 characters or fewer.' : undefined}
+        hint={!summary && p.summaryFallback ? 'While empty, lists show the grey sentence (from the description or the body).' : undefined}
+      >
+        <TextInput id={id('summary')} value={summary} placeholder={p.summaryFallback || 'One line for lists'} onValue={(v) => p.onField('summary', v)} />
+      </Field>
+
+      <Field label="Topics" error={issue('tags')}>
+        <div className="pills" role="group" aria-label="Topics">
+          {p.topics.map((t) => {
+            const on = tags.includes(t.slug);
+            return (
+              <button
+                key={t.slug}
+                type="button"
+                className="pill"
+                aria-pressed={on}
+                onClick={() => p.onField('tags', on ? tags.filter((x) => x !== t.slug) : [...tags, t.slug])}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+          {tags
+            .filter((t) => !known.has(t))
+            .map((t) => (
+              <button key={t} type="button" className="pill pill-warn" title="Not a site topic: click to remove" onClick={() => p.onField('tags', tags.filter((x) => x !== t))}>
+                {t} ×
+              </button>
+            ))}
+        </div>
+      </Field>
+
+      <Field label="Visibility" error={issue('draft')}>
+        <Switch id={id('draft')} checked={d.draft === true} onChange={(v) => p.onField('draft', v ? true : undefined)}>
+          Draft: hidden from the site
+        </Switch>
+      </Field>
+
+      <SocialImage {...p} inputId={id('image')} error={issue('image')} />
+
+      <details className="fm-legacy" open={Boolean(issue('description') || issue('slug')) || undefined}>
+        <summary>Legacy fields</summary>
+        <Field label="Description" htmlFor={id('description')} error={issue('description')} hint="Meta description and the summary fallback on older notes.">
+          <TextInput id={id('description')} multiline value={str(d.description)} onValue={(v) => p.onField('description', v)} />
+        </Field>
+        <Field
+          label="Slug"
+          htmlFor={id('slug')}
+          error={issue('slug')}
+          hint={p.isNew ? 'Overrides the file name in the URL. Usually left empty.' : 'Read-only: changing it would break the published URL.'}
+        >
+          <TextInput id={id('slug')} value={str(d.slug)} readOnly={!p.isNew} onValue={(v) => p.onField('slug', v)} />
+        </Field>
+        {extra.length > 0 && (
+          <p className="fm-hint">
+            Also in the front matter, kept as they are: {extra.map((k, i) => [i > 0 && ', ', <code key={k}>{k}</code>])}.
+          </p>
+        )}
+      </details>
+
+      {p.onDiscard && (
+        <div className="fm-discard">
+          <ConfirmButton confirmLabel={`${p.discardLabel ?? 'Discard'}?`} onConfirm={p.onDiscard}>
+            {p.discardLabel ?? 'Discard'}
+          </ConfirmButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NameInput({ id, stem, onStem, invalid }: { id: string; stem: string; onStem(s: string): void; invalid: boolean }) {
+  return (
+    <input
+      id={id}
+      type="text"
+      className="field fm-name"
+      value={stem}
+      spellCheck={false}
+      autoCapitalize="off"
+      aria-invalid={invalid || undefined}
+      onChange={(e) => onStem(e.target.value.toLowerCase().replace(/\s+/g, '-'))}
+    />
+  );
+}
+
+function SocialImage(p: FrontMatterPanelProps & { inputId: string; error?: string }) {
+  const image = str(p.data.image);
+  const file = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string>();
+  const [broken, setBroken] = useState('');
+
+  return (
+    <Field label="Social image" htmlFor={p.inputId} error={p.error ?? failed} hint="og:image for link previews; not shown on the page.">
+      <TextInput id={p.inputId} value={image} placeholder="https://jussiroineimg.blob.core.windows.net/img/…" onValue={(v) => p.onField('image', v)} />
+      <div className="fm-inline">
+        <button type="button" className="btn btn-ghost btn-small" onClick={p.onPickImage}>
+          Media library
+        </button>
+        <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => file.current?.click()}>
+          {busy ? 'Uploading…' : 'Upload'}
+        </button>
+        <input
+          ref={file}
+          type="file"
+          accept={IMAGE_TYPES.join(',')}
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            setBusy(true);
+            setFailed(undefined);
+            p.onUploadImage(f).then(
+              () => setBusy(false),
+              (err: unknown) => {
+                setBusy(false);
+                setFailed(`Upload failed: ${err instanceof Error ? err.message : String(err)}`);
+              },
+            );
+          }}
+        />
+        {image && (
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => p.onField('image', undefined)}>
+            Remove
+          </button>
+        )}
+      </div>
+      {image && broken !== image && (
+        <div className="share-card" aria-label="Link preview">
+          <img src={image} alt="" loading="lazy" onError={() => setBroken(image)} />
+          <div className="share-card-text">
+            <strong>{str(p.data.title) || 'Untitled'}</strong>
+            <span>{str(p.data.summary) || p.summaryFallback}</span>
+          </div>
+        </div>
+      )}
+      {image && broken === image && <p className="fm-warn">The image does not load.</p>}
+    </Field>
+  );
+}
+
+function YamlTab({ yaml, error, issues, onYaml }: { yaml: string; error?: string; issues: Issue[]; onYaml(v: string): void }) {
+  const uid = useId();
+  return (
+    <div className="fm-yaml">
+      <label htmlFor={uid} className="visually-hidden">
+        Front matter YAML
+      </label>
+      <textarea
+        id={uid}
+        className="field yaml-text"
+        value={yaml}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        rows={Math.min(24, Math.max(8, yaml.split('\n').length + 1))}
+        aria-invalid={!!error || undefined}
+        aria-describedby={`${uid}-msg`}
+        onChange={(e) => onYaml(e.target.value.replace(/\r\n/g, '\n'))}
+      />
+      <div id={`${uid}-msg`}>
+        {error && (
+          <p className="fm-error" role="alert">
+            {error}
+          </p>
+        )}
+        {!error && issues.length > 0 && (
+          <ul className="issues">
+            {issues.map((i) => (
+              <li key={i.field + i.message}>
+                {i.field && <code>{i.field}</code>} {i.message}
+              </li>
+            ))}
+          </ul>
+        )}
+        {!error && issues.length === 0 && <p className="fm-hint">Valid for the site. Only the keys you change are rewritten.</p>}
+      </div>
+    </div>
+  );
+}

@@ -11,6 +11,11 @@ const url = z.url({ protocol: /^https?$/ }).transform((u) => u.replace(/\/+$/, '
 const list = z
   .string()
   .transform((s) => s.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+/** Commit author for publishes (optional; both or neither). Without it GitHub attributes commits to the app. */
+const commitAuthor = {
+  COMMIT_AUTHOR_NAME: z.string().trim().min(1).optional(),
+  COMMIT_AUTHOR_EMAIL: z.email().optional(),
+};
 
 const prodSchema = z.object({
   NODE_ENV: z.literal('production'),
@@ -26,6 +31,7 @@ const prodSchema = z.object({
   ALLOWED_USER_OIDS: list.pipe(z.array(z.string()).min(1, 'at least one object id')),
   DEV_SITE_URL: url,
   PROD_SITE_URL: url,
+  ...commitAuthor,
 });
 
 const devSchema = z.object({
@@ -47,6 +53,9 @@ const devSchema = z.object({
   DEV_USER_NAME: z.string().min(1).optional(),
   /** Dev only: a GitHub token used instead of the GitHub App. */
   GITHUB_TOKEN: z.string().min(1).optional(),
+  /** Dev only: "1" uses the real storage containers (az login identity) instead of in-memory stores. */
+  DEV_AZURE_STORAGE: z.string().optional(),
+  ...commitAuthor,
 });
 
 export interface Config {
@@ -67,6 +76,10 @@ export interface Config {
   allowedUserOids: string[];
   devSiteUrl: string;
   prodSiteUrl: string;
+  /** Author and committer of published commits; undefined lets GitHub attribute them to the app. */
+  commitAuthor?: { name: string; email: string };
+  /** Drafts and images in Azure Storage (always in production; in dev only with DEV_AZURE_STORAGE=1). */
+  azureStorage: boolean;
   devUser?: { oid: string; name: string };
   devGitHubToken?: string;
 }
@@ -76,6 +89,12 @@ export class ConfigError extends Error {}
 function describe(error: z.ZodError): string {
   // Names and reasons only: never echo values.
   return error.issues.map((i) => `  ${i.path.join('.') || '(root)'}: ${i.message}`).join('\n');
+}
+
+function author(name: string | undefined, email: string | undefined): Config['commitAuthor'] {
+  if (!name && !email) return undefined;
+  if (!name || !email) throw new ConfigError('COMMIT_AUTHOR_NAME and COMMIT_AUTHOR_EMAIL must be set together');
+  return { name, email };
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -100,6 +119,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       allowedUserOids: e.ALLOWED_USER_OIDS,
       devSiteUrl: e.DEV_SITE_URL,
       prodSiteUrl: e.PROD_SITE_URL,
+      commitAuthor: author(e.COMMIT_AUTHOR_NAME, e.COMMIT_AUTHOR_EMAIL),
+      azureStorage: true,
     };
   }
 
@@ -126,6 +147,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     allowedUserOids: e.ALLOWED_USER_OIDS ?? (devUser ? [devUser.oid] : []),
     devSiteUrl: e.DEV_SITE_URL,
     prodSiteUrl: e.PROD_SITE_URL,
+    commitAuthor: author(e.COMMIT_AUTHOR_NAME, e.COMMIT_AUTHOR_EMAIL),
+    azureStorage: e.DEV_AZURE_STORAGE === '1',
     devUser,
     devGitHubToken: e.GITHUB_TOKEN,
   };

@@ -169,6 +169,8 @@ export interface PublishResult {
   at: string;
   /** The deploy that will make it visible, if one was triggered (absent when prod deploys on push and cannot be correlated). */
   deploy?: { environment: 'dev' | 'prod'; correlation: string };
+  /** Set when the commit was made but the deploy workflow could not be dispatched (deploy is then absent). */
+  deployError?: string;
   /** Where the note will be live once deployed. */
   liveUrl: string;
 }
@@ -189,5 +191,11 @@ export interface DeployStatus {
   conclusion?: 'success' | 'failure' | 'cancelled' | 'skipped' | 'timed_out' | 'action_required' | 'neutral' | 'stale' | null;
   runUrl?: string;
   /** Job steps, in order, for a live step list. */
-  steps: { name: string; status: string; conclusion: string | null }[];
+  steps: {
+    name: string;
+    status: string;
+    conclusion: string | null;
+    /** Job the step belongs to (build, deploy). A job with no steps yet is listed as one step named after it. */
+    job?: string;
+  }[];
 }

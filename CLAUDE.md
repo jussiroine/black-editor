@@ -29,8 +29,9 @@ Run typecheck, tests and the build before calling work done; CI runs the same.
 ## Layout
 
 ```
-server/    index.ts (entry), app.ts (routes), config.ts (env contract), auth.ts, secrets.ts,
-           github.ts, notes-index.ts, setup.ts (GitHub App manifest flow); *.test.ts beside the code
+server/    index.ts (entry, store wiring), app.ts (routes), config.ts (env contract), auth.ts, secrets.ts,
+           github.ts, notes-index.ts, setup.ts (GitHub App manifest flow), drafts.ts, images.ts
+           (upload pipeline, media library), publish.ts (publish + deploy status); *.test.ts beside the code
 web/src/   App.tsx, browser/ (notes browser); later editor/, frontmatter/, preview/, media/, publish/
 shared/    api.ts (API contract, CSRF header), types.ts
 infra/     main.bicep, modules/{app,storage,hostname-sni}.bicep, deploy.sh
@@ -41,7 +42,7 @@ Path aliases: `@shared/*` → `shared/*`, `@vendor/*` → `vendor/blackhole/src/
 
 ## Environment contract (App Service app settings)
 
-Set by `infra/modules/app.bicep`; validated with zod in `server/config.ts`, where production requires all of them. If you add a setting, update both files and the table below.
+Set by `infra/modules/app.bicep`; validated with zod in `server/config.ts`, where production requires all of them except the optional commit author. If you add a setting, update both files and the table below.
 
 | Variable | Value |
 |---|---|
@@ -54,11 +55,14 @@ Set by `infra/modules/app.bicep`; validated with zod in `server/config.ts`, wher
 | `IMAGES_CONTAINER` / `DRAFTS_CONTAINER` | `img` / `editor-drafts` |
 | `ALLOWED_USER_OIDS` | Comma list of Entra object ids |
 | `DEV_SITE_URL` / `PROD_SITE_URL` | `https://blackhole-dev.azurewebsites.net` / `https://jussiroine.com` |
+| `COMMIT_AUTHOR_NAME` / `COMMIT_AUTHOR_EMAIL` | Optional, both or neither: `Jussi Roine` / `1768944+jussiroine@users.noreply.github.com` (public noreply address). Unset: GitHub attributes publish commits to the app |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` (CI ships a prebuilt zip) |
 | `WEBSITE_RUN_FROM_PACKAGE` | `1`: the zip is mounted read-only, so the server must never write under its own directory |
 | `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET` | Key Vault reference to `easyauth-client-secret` (read by Easy Auth, not by the app) |
 
-Dev only (`.env.local`, git-ignored): `DEV_USER_OID`, `DEV_USER_NAME`, `GITHUB_TOKEN`; optional `KEY_VAULT_URL`.
+Dev only (`.env.local`, git-ignored): `DEV_USER_OID`, `DEV_USER_NAME`, `GITHUB_TOKEN`; optional `KEY_VAULT_URL`, and `DEV_AZURE_STORAGE=1` to use the real storage containers with your `az login` identity. Without it, drafts and images live in memory and images are served from `/api/dev-images/*`.
+
+When you run the dev server against the real repo, never publish from it unless you mean to: `POST /api/publish` commits to `GITHUB_BRANCH` and dispatches the deploy workflow.
 
 ### Key Vault secret names
 
