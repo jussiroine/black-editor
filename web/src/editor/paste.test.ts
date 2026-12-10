@@ -12,7 +12,7 @@ import {
   placeholderField,
   placeholderText,
   removalChange,
-  uploadImages,
+  uploadFiles,
 } from './paste';
 
 function state(doc: string, from: number, to = from) {
@@ -78,6 +78,7 @@ describe('uploads', () => {
     expect(altFromFileName('azure-portal_overview.final.png')).toBe('azure portal overview.final');
     expect(altFromFileName('Screenshot 2026-12-08.jpeg')).toBe('Screenshot 2026 12 08');
     expect(placeholderText('a[1].png')).toBe('![Uploading a\\[1\\].png…]()');
+    expect(placeholderText('slides.pdf', false)).toBe('[Uploading slides.pdf…]()');
   });
 
   it('removing a failed placeholder takes its blank line with it', () => {
@@ -95,21 +96,24 @@ describe('uploads', () => {
     const resolvers: ((v: { url: string }) => void)[] = [];
     const errors: string[] = [];
     const files = [new File(['a'], 'first-shot.png', { type: 'image/png' }), new File(['b'], 'fail.png', { type: 'image/png' }), new File(['c'], 'notes.txt', { type: 'text/plain' })];
-    const done = uploadImages(view, files, 5, {
+    const done = uploadFiles(view, files, 5, {
       upload: (f) =>
         f.name === 'fail.png'
           ? Promise.reject(new Error('nope'))
-          : new Promise((r) => {
-              resolvers.push(r);
-            }),
+          : f.name === 'notes.txt'
+            ? Promise.resolve({ url: 'https://img/files/notes.txt' })
+            : new Promise((r) => {
+                resolvers.push(r);
+              }),
       onError: (f) => errors.push(f.name),
     });
-    expect(view.state.doc.toString()).toBe('Intro\n\n![Uploading first-shot.png…]()\n\n![Uploading fail.png…]()');
+    // Images get an image placeholder; any other file a link placeholder.
+    expect(view.state.doc.toString()).toBe('Intro\n\n![Uploading first-shot.png…]()\n\n![Uploading fail.png…]()\n\n[Uploading notes.txt…]()');
     // The user types above the placeholder while the upload runs.
     view.dispatch({ changes: { from: 0, insert: 'New first line\n' } });
     resolvers[0]!({ url: 'https://img/x.png' });
     await done;
-    expect(view.state.doc.toString()).toBe('New first line\nIntro\n\n![first shot](https://img/x.png)');
+    expect(view.state.doc.toString()).toBe('New first line\nIntro\n\n![first shot](https://img/x.png)\n\n[notes.txt](https://img/files/notes.txt)');
     expect(errors).toEqual(['fail.png']);
     view.destroy();
   });

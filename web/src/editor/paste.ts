@@ -2,14 +2,16 @@ import TurndownService from 'turndown';
 import { StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
-import { blockInsertion, escapeAlt, imageMarkdown, isUrl } from './commands';
+import { IMAGE_TYPES } from '@shared/api';
+import { blockInsertion, escapeAlt, fileLinkMarkdown, imageMarkdown, isUrl } from './commands';
 
 /* Paste, drop and image upload.
    - A URL pasted over a selection becomes [selection](url).
    - Rich HTML becomes markdown through turndown (ATX headings, fenced code, `-` bullets, GFM bits).
    - Ctrl/Cmd+Shift+V pastes plain text.
-   - Image files (paste, drop, file picker) get a placeholder that is tracked through edits by a
-     StateField (mapped ranges, never a string search), then replaced with the uploaded image. */
+   - Files (paste, drop, file picker) get a placeholder that is tracked through edits by a
+     StateField (mapped ranges, never a string search), then replaced with the uploaded image, or
+     with a [name](url) link for any other file (an attachment). */
 
 /* ---------- HTML → markdown ---------- */
 
@@ -195,26 +197,27 @@ export function altFromFileName(name: string): string {
     .trim();
 }
 
-export function placeholderText(name: string): string {
-  return `![Uploading ${escapeAlt(name)}…]()`;
+export function placeholderText(name: string, image = true): string {
+  return `${image ? '!' : ''}[Uploading ${escapeAlt(name)}…]()`;
 }
 
 let nextId = 1;
 
 export interface UploadHooks {
+  /** Upload an image (isInlineImage) or a file attachment; resolve to its public URL. */
   upload(file: File): Promise<{ url: string }>;
   onError?(file: File, error: unknown): void;
 }
 
-function isImage(f: File) {
-  return f.type.startsWith('image/');
+/** An image the image pipeline accepts, shown inline as ![alt](url). Any other file becomes a link. */
+export function isInlineImage(f: { type: string }): boolean {
+  return (IMAGE_TYPES as readonly string[]).includes(f.type);
 }
 
-/** Insert a placeholder per file at `pos`, then upload them in order and swap in the images. */
-export async function uploadImages(view: EditorView, files: File[], pos: number, hooks: UploadHooks): Promise<void> {
-  const images = files.filter(isImage);
-  if (images.length === 0) return;
-  const texts = images.map((f) => placeholderText(f.name || 'image'));
+/** Insert a placeholder per file at `pos`, then upload them in order and swap in images and links. */
+export async function uploadFiles(view: EditorView, files: File[], pos: number, hooks: UploadHooks): Promise<void> {
+  if (files.length === 0) return;
+  const texts = files.map((f) => placeholderText(f.name || (isInlineImage(f) ? 'image' : 'file'), isInlineImage(f)));
   const b = blockInsertion(view.state, pos, texts.join('\n\n'));
   const list: Placeholder[] = [];
   let at = b.textStart;
@@ -231,15 +234,19 @@ export async function uploadImages(view: EditorView, files: File[], pos: number,
     userEvent: 'input.paste',
   });
 
-  for (let i = 0; i < images.length; i++) {
-    const file = images[i]!;
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i]!;
     const ph = list[i]!;
     try {
       const { url } = await hooks.upload(file);
       const r = alive(view) ? placeholderRange(view.state, ph.id) : null;
       if (!r) continue;
       view.dispatch({
-        changes: { from: r.from, to: r.to, insert: imageMarkdown(url, altFromFileName(file.name || '')) },
+        changes: {
+          from: r.from,
+          to: r.to,
+          insert: isInlineImage(file) ? imageMarkdown(url, altFromFileName(file.name || '')) : fileLinkMarkdown(url, file.name || 'file'),
+        },
         effects: removePlaceholder.of(ph.id),
         userEvent: 'input.upload',
       });
@@ -314,10 +321,10 @@ export function pasteAndDrop(hooks: () => UploadHooks): Extension {
       paste(e, view) {
         const data = e.clipboardData;
         if (!data) return false;
-        const files = [...data.files].filter(isImage);
+        const files = [...data.files];
         if (files.length > 0) {
           e.preventDefault();
-          void uploadImages(view, files, view.state.selection.main.head, hooks());
+          void uploadFiles(view, files, view.state.selection.main.head, hooks());
           return true;
         }
         const plainOnly = Date.now() < plainUntil;
@@ -336,13 +343,13 @@ export function pasteAndDrop(hooks: () => UploadHooks): Extension {
         return false;
       },
       drop(e, view) {
-        const files = [...(e.dataTransfer?.files ?? [])].filter(isImage);
+        const files = [...(e.dataTransfer?.files ?? [])];
         if (files.length === 0) return false;
         e.preventDefault();
         const at = view.posAtCoords({ x: e.clientX, y: e.clientY });
         // A drop lands between lines (the end of the line under the pointer), never mid-word.
         const pos = at === null ? view.state.selection.main.head : view.state.doc.lineAt(at).to;
-        void uploadImages(view, files, pos, hooks());
+        void uploadFiles(view, files, pos, hooks());
         return true;
       },
     }),

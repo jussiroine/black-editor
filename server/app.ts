@@ -8,6 +8,7 @@ import { authMiddleware, csrfMiddleware, type AppEnv } from './auth';
 import type { Config } from './config';
 import { draftRoutes, type DraftStore } from './drafts';
 import { GitHubAppNotConfigured, type GitHubProvider } from './github';
+import { fileRoutes } from './files';
 import { DEV_IMAGES_PATH, devImageRoutes, imageRoutes, MemoryImageStore, type ImageStore } from './images';
 import { NotesIndexCache } from './notes-index';
 import { deployRoutes, publishRoutes } from './publish';
@@ -109,6 +110,7 @@ export function createApp({ cfg, secrets, github, drafts, images, version, commi
 
   app.route('/api/drafts', draftRoutes(drafts));
   app.route('/api/images', imageRoutes(images));
+  app.route('/api/files', fileRoutes(images));
   if (!cfg.production && images instanceof MemoryImageStore) app.route(DEV_IMAGES_PATH, devImageRoutes(images));
   app.route('/api/publish', publishRoutes({ cfg, github, index, drafts }));
   app.route('/api/deploys', deployRoutes(github, cfg));

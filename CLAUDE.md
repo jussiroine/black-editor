@@ -31,7 +31,7 @@ Run typecheck, tests and the build before calling work done; CI runs the same.
 ```
 server/    index.ts (entry, store wiring), app.ts (routes), config.ts (env contract), auth.ts, secrets.ts,
            github.ts, notes-index.ts, setup.ts (GitHub App manifest flow), drafts.ts, images.ts
-           (upload pipeline, media library), publish.ts (publish + deploy status); *.test.ts beside the code
+           (upload pipeline, media library), files.ts (file attachments, img/files/), publish.ts (publish + deploy status); *.test.ts beside the code
 web/src/   App.tsx, browser/ (notes browser); later editor/, frontmatter/, preview/, media/, publish/
 shared/    api.ts (API contract, CSRF header), types.ts
 infra/     main.bicep, modules/{app,storage,hostname-sni}.bicep, deploy.sh
@@ -81,6 +81,7 @@ The names live in `server/secrets.ts` (`SECRET`). The web app identity has *Key 
 - Mutating requests require the CSRF header from `shared/api.ts` and a same-origin request.
 - Error messages and config validation name the setting, never its value.
 - Image uploads (phase 3): raster formats only (no SVG), with EXIF and GPS stripped.
+- File attachments (`server/files.ts`) are public in the images container under `files/`. Only extensions in `ATTACHMENT_EXTENSIONS` (`shared/api.ts`), each with a content check in `ATTACHMENT_KINDS`. Never add HTML, SVG, JavaScript or executables, and never take the content type from the client. Text formats are served as `text/plain` (JSON and CSV as `application/json` and `text/csv`).
 
 ## Deployment
 

@@ -103,7 +103,7 @@ export async function processImage(input: Buffer): Promise<ProcessedImage> {
 }
 
 /** File base name to a URL-safe slug: ASCII letters and digits joined by hyphens. */
-export function slugifyBase(name: string): string {
+export function slugifyBase(name: string, fallback = 'image'): string {
   const s = name
     .replace(/\.(jpe?g|png|gif|webp|avif|heic|heif|svg|tiff?|bmp)$/i, '')
     .normalize('NFKD')
@@ -113,7 +113,7 @@ export function slugifyBase(name: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 80)
     .replace(/-+$/, '');
-  return s || 'image';
+  return s || fallback;
 }
 
 /** yyyy/mm/ folder for a YYYY-MM-DD date (undefined if invalid), or the current UTC month. */
@@ -128,9 +128,14 @@ export function imageFolder(date: string | undefined, now: Date = new Date()): s
 /** Media-library prefixes: yyyy/ or yyyy/mm/. */
 export const IMAGE_PREFIX = /^\d{4}\/(?:(?:0[1-9]|1[0-2])\/)?$/;
 
+export interface PutOptions {
+  /** Content-Disposition for the blob (file attachments); images have none. */
+  contentDisposition?: string;
+}
+
 export interface ImageStore {
-  /** Store the image unless the name is taken. Returns false when it already exists. */
-  putIfAbsent(name: string, data: Buffer, contentType: string): Promise<boolean>;
+  /** Store the blob unless the name is taken. Returns false when it already exists. */
+  putIfAbsent(name: string, data: Buffer, contentType: string, opts?: PutOptions): Promise<boolean>;
   list(prefix: string): Promise<Omit<ImageEntry, 'url'>[]>;
   url(name: string): string;
 }
@@ -142,10 +147,14 @@ export class BlobImageStore implements ImageStore {
     private publicBase: string,
   ) {}
 
-  async putIfAbsent(name: string, data: Buffer, contentType: string): Promise<boolean> {
+  async putIfAbsent(name: string, data: Buffer, contentType: string, opts: PutOptions = {}): Promise<boolean> {
     try {
       await this.container.getBlockBlobClient(name).uploadData(data, {
-        blobHTTPHeaders: { blobContentType: contentType, blobCacheControl: IMAGE_CACHE_CONTROL },
+        blobHTTPHeaders: {
+          blobContentType: contentType,
+          blobCacheControl: IMAGE_CACHE_CONTROL,
+          ...(opts.contentDisposition ? { blobContentDisposition: opts.contentDisposition } : {}),
+        },
         conditions: { ifNoneMatch: '*' },
       });
       return true;
@@ -175,13 +184,13 @@ export class BlobImageStore implements ImageStore {
 
 /** In-memory images for dev without Azure: served by GET /api/dev-images/*. */
 export class MemoryImageStore implements ImageStore {
-  private images = new Map<string, { data: Buffer; contentType: string; lastModified: string }>();
+  private images = new Map<string, { data: Buffer; contentType: string; contentDisposition?: string; lastModified: string }>();
 
   constructor(private now: () => Date = () => new Date()) {}
 
-  async putIfAbsent(name: string, data: Buffer, contentType: string): Promise<boolean> {
+  async putIfAbsent(name: string, data: Buffer, contentType: string, opts: PutOptions = {}): Promise<boolean> {
     if (this.images.has(name)) return false;
-    this.images.set(name, { data, contentType, lastModified: this.now().toISOString() });
+    this.images.set(name, { data, contentType, contentDisposition: opts.contentDisposition, lastModified: this.now().toISOString() });
     return true;
   }
 
@@ -200,6 +209,28 @@ export class MemoryImageStore implements ImageStore {
   }
 }
 
+/**
+ * Store `data` as <stem>.<ext>, or <stem>-2.<ext>, <stem>-3.<ext>… when the name is taken. Never
+ * overwrites: the final write is conditional, so a concurrent upload of the same name moves on.
+ */
+export async function putUnique(
+  store: ImageStore,
+  stem: string,
+  ext: string,
+  data: Buffer,
+  contentType: string,
+  opts: (name: string) => PutOptions = () => ({}),
+): Promise<string> {
+  const taken = new Set((await store.list(stem)).map((e) => e.name));
+  for (let n = 1, tries = 0; tries < 20; n++) {
+    const name = n === 1 ? `${stem}.${ext}` : `${stem}-${n}.${ext}`;
+    if (taken.has(name)) continue;
+    tries++;
+    if (await store.putIfAbsent(name, data, contentType, opts(name))) return name;
+  }
+  throw new Error('Could not find a free name');
+}
+
 /** Process and store an upload under <yyyy>/<mm>/<base>[-n].<ext>, never overwriting. */
 export async function uploadImage(
   store: ImageStore,
@@ -207,25 +238,15 @@ export async function uploadImage(
   opts: { folder: string; baseName: string },
 ): Promise<UploadedImage> {
   const img = await processImage(input);
-  const base = slugifyBase(opts.baseName);
-  const stem = `${opts.folder}${base}`;
-  const taken = new Set((await store.list(stem)).map((e) => e.name));
-  for (let n = 1, tries = 0; tries < 20; n++) {
-    const name = n === 1 ? `${stem}.${img.ext}` : `${stem}-${n}.${img.ext}`;
-    if (taken.has(name)) continue;
-    tries++;
-    if (await store.putIfAbsent(name, img.data, img.contentType)) {
-      return {
-        url: store.url(name),
-        name,
-        width: img.width,
-        height: img.height,
-        bytes: img.data.length,
-        contentType: img.contentType,
-      };
-    }
-  }
-  throw new Error('Could not find a free image name');
+  const name = await putUnique(store, `${opts.folder}${slugifyBase(opts.baseName)}`, img.ext, img.data, img.contentType);
+  return {
+    url: store.url(name),
+    name,
+    width: img.width,
+    height: img.height,
+    bytes: img.data.length,
+    contentType: img.contentType,
+  };
 }
 
 /** /api/images routes. */
@@ -271,14 +292,19 @@ export function imageRoutes(store: ImageStore, now: () => Date = () => new Date(
   return r;
 }
 
-/** GET /api/dev-images/<name>: serves MemoryImageStore images. Dev only. */
+/** GET /api/dev-images/<name>: serves MemoryImageStore images and file attachments. Dev only. */
 export function devImageRoutes(store: MemoryImageStore) {
   const r = new Hono<AppEnv>();
   r.get('/*', (c) => {
     const name = decodeURIComponent(c.req.path.slice(DEV_IMAGES_PATH.length + 1));
     const img = store.get(name);
     if (!img) return c.json({ error: 'not-found' }, 404);
-    return c.body(new Uint8Array(img.data), 200, { 'Content-Type': img.contentType, 'Cache-Control': 'no-store' });
+    return c.body(new Uint8Array(img.data), 200, {
+      'Content-Type': img.contentType,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...(img.contentDisposition ? { 'Content-Disposition': img.contentDisposition } : {}),
+    });
   });
   return r;
 }

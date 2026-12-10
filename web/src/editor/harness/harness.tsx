@@ -60,6 +60,12 @@ function Harness() {
           if (/fail/i.test(file.name)) throw new Error('upload failed');
           return { url: `https://jussiroineimg.blob.core.windows.net/img/2026/12/${file.name}` };
         }}
+        uploadFile={async (file) => {
+          window.harness.uploads.push(file.name);
+          await new Promise((r) => setTimeout(r, Number(q.get('uploadDelay') ?? 600)));
+          if (/fail/i.test(file.name)) throw new Error('upload failed');
+          return { url: `https://jussiroineimg.blob.core.windows.net/img/files/2026/12/${file.name}` };
+        }}
         onUploadError={(file) => window.harness.errors.push(file.name)}
         toolbarExtra={
           <select

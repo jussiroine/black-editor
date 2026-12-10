@@ -15,6 +15,8 @@ import type {
   PublishResult,
   TopicInfo,
   UploadedImage,
+  UploadedFile,
+  FileListResponse,
 } from '@shared/types';
 
 export class ApiError extends Error {
@@ -81,6 +83,15 @@ export const api = {
     return request<UploadedImage>('/api/images', { method: 'POST', body: form });
   },
   images: (prefix: string) => request<ImageListResponse>(`/api/images?prefix=${enc(prefix)}`),
+
+  /** Upload one file attachment; `date` (YYYY-MM-DD) picks the img/files/<yyyy>/<mm>/ folder. */
+  uploadFile: (file: File, date?: string) => {
+    const form = new FormData();
+    form.set('file', file);
+    if (date) form.set('date', date);
+    return request<UploadedFile>('/api/files', { method: 'POST', body: form });
+  },
+  files: (prefix: string) => request<FileListResponse>(`/api/files?prefix=${enc(prefix)}`),
 
   publish: (body: PublishRequest) => request<PublishResult>('/api/publish', json('POST', body)),
   deploy: (correlation: string) => request<DeployStatus>(`/api/deploys/${enc(correlation)}`),

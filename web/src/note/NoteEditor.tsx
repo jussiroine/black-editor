@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { firstSentence } from '@vendor/utils/notes-core';
 import { TOPICS } from '@vendor/utils/topics';
+import { attachmentProblem } from '@shared/api';
 import { join, parseYaml, patch, split, withYaml, type FrontMatterParts, type FrontMatterValue } from '@shared/frontmatter';
 import type { DraftSaveRequest, NoteExt, NotesIndexResponse, PublicConfig, PublishResult, TopicInfo } from '@shared/types';
 import { api, isNotFound } from '../api';
@@ -224,6 +225,14 @@ export function NoteEditor({
     (file: File) => api.uploadImage(file, uploadDate).then((r) => ({ url: r.url })),
     [uploadDate],
   );
+  const uploadFile = useCallback(
+    (file: File) => {
+      const problem = attachmentProblem(file);
+      if (problem) return Promise.reject(new Error(problem));
+      return api.uploadFile(file, uploadDate).then((r) => ({ url: r.url }));
+    },
+    [uploadDate],
+  );
 
   // ---------- Discard ----------
   async function discard() {
@@ -383,12 +392,13 @@ export function NoteEditor({
             docKey={`${draftId}:${docKey}`}
             onChange={onBody}
             uploadImage={uploadImage}
+            uploadFile={uploadFile}
             onUploadError={(file, e) => setNotice(`Could not upload ${file.name}: ${e instanceof Error ? e.message : String(e)}`)}
             mode={mode}
             onModeChange={setMode}
             mdx={ext === 'mdx'}
             toolbarExtra={
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => setMedia('insert')} title="Browse, upload and insert images">
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => setMedia('insert')} title="Browse, upload and insert images and files">
                 Media
               </button>
             }
@@ -403,6 +413,10 @@ export function NoteEditor({
         onClose={() => setMedia(undefined)}
         onInsert={(url, alt) => {
           editor.current?.insertImage(url, alt);
+          editor.current?.focus();
+        }}
+        onInsertFile={(url, text) => {
+          editor.current?.insertFileLink(url, text);
           editor.current?.focus();
         }}
         onUseAsImage={(url) => onField('image', url)}

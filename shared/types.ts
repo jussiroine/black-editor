@@ -122,6 +122,30 @@ export interface UploadedImage {
   contentType: string;
 }
 
+/** POST /api/files result: a file attachment, stored as uploaded. */
+export interface UploadedFile {
+  /** Public URL: https://jussiroineimg.blob.core.windows.net/img/files/<yyyy>/<mm>/<file> */
+  url: string;
+  /** Blob name inside the images container: files/<yyyy>/<mm>/<file> */
+  name: string;
+  bytes: number;
+  contentType: string;
+}
+
+/** GET /api/files?prefix=yyyy/mm/ entry. `name` is the full blob name (files/<yyyy>/<mm>/<file>). */
+export interface FileEntry {
+  url: string;
+  name: string;
+  bytes: number;
+  lastModified: string;
+}
+
+export interface FileListResponse {
+  /** yyyy/ or yyyy/mm/ (without the files/ folder). */
+  prefix: string;
+  files: FileEntry[];
+}
+
 /** GET /api/images?prefix=yyyy/mm/ entry (media library). */
 export interface ImageEntry {
   url: string;

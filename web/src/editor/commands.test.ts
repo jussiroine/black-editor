@@ -5,6 +5,7 @@ import {
   blockInsertion,
   COMMANDS,
   enterCommand,
+  fileLinkMarkdown,
   imageMarkdown,
   insertImageCommand,
   renumberChanges,
@@ -142,6 +143,8 @@ describe('blocks', () => {
   it('insertImage puts the image on its own line', () => {
     expect(run('Text|\nmore', insertImageCommand('https://x/y.png', 'A [b]'))).toBe('Text\n\n![A \\[b\\]](https://x/y.png)|\n\nmore');
     expect(imageMarkdown('https://x/a b.png')).toBe('![](<https://x/a b.png>)');
+    expect(fileLinkMarkdown('https://x/files/a.pdf', 'Slides [v2].pdf')).toBe('[Slides \\[v2\\].pdf](https://x/files/a.pdf)');
+    expect(fileLinkMarkdown('https://x/a (1).pdf', 'a')).toBe('[a](<https://x/a (1).pdf>)');
   });
 });
 

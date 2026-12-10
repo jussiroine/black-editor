@@ -371,6 +371,18 @@ export function imageMarkdown(url: string, alt = ''): string {
   return `![${escapeAlt(alt)}](${safeUrl})`;
 }
 
+/** [text](url): a link to a file attachment. */
+export function fileLinkMarkdown(url: string, text: string): string {
+  const safeUrl = /[\s()]/.test(url) ? `<${url}>` : url;
+  return `[${escapeAlt(text)}](${safeUrl})`;
+}
+
+/** Insert [text](url) on its own line at the cursor. */
+export function insertFileLinkCommand(url: string, text: string): StateCommand {
+  const md = fileLinkMarkdown(url, text);
+  return insertBlock(md, md.length);
+}
+
 /** Insert ![alt](url) on its own line at the cursor. */
 export function insertImageCommand(url: string, alt = ''): StateCommand {
   const md = imageMarkdown(url, alt);

@@ -1,4 +1,5 @@
 import { useRef, type ReactNode } from 'react';
+import { ATTACHMENT_EXTENSIONS } from '@shared/api';
 import type { EditorCommandName, EditorMode } from './MarkdownEditor';
 
 /* A quiet formatting bar: 32px hit areas, Slate icons, Code Ground on hover (no shadows, one blue
@@ -14,7 +15,7 @@ const svg = (d: ReactNode) => (
   </svg>
 );
 
-const ICONS: Record<EditorCommandName | 'image', ReactNode> = {
+const ICONS: Record<EditorCommandName | 'image' | 'attach', ReactNode> = {
   bold: <span className="be-tb__glyph be-tb__glyph--b">B</span>,
   italic: <span className="be-tb__glyph be-tb__glyph--i">I</span>,
   strike: <span className="be-tb__glyph be-tb__glyph--s">S</span>,
@@ -75,6 +76,7 @@ const ICONS: Record<EditorCommandName | 'image', ReactNode> = {
       <path d="m21 16-5-5-9 9" />
     </>,
   ),
+  attach: svg(<path d="m20 11.5-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />),
 };
 
 const GROUPS: { name: EditorCommandName; label: string; keys?: string }[][] = [
@@ -106,14 +108,17 @@ export interface ToolbarProps {
   mode: EditorMode;
   onCommand(name: EditorCommandName): void;
   onImages(files: File[]): void;
+  /** Attach files (links); the button is hidden without it. */
+  onFiles?(files: File[]): void;
   onMode(mode: EditorMode): void;
   extra?: ReactNode;
 }
 
 const keep = (e: React.MouseEvent) => e.preventDefault();
 
-export function Toolbar({ mode, onCommand, onImages, onMode, extra }: ToolbarProps) {
+export function Toolbar({ mode, onCommand, onImages, onFiles, onMode, extra }: ToolbarProps) {
   const file = useRef<HTMLInputElement>(null);
+  const attachment = useRef<HTMLInputElement>(null);
   return (
     <div className="be-tb" role="toolbar" aria-label="Formatting">
       <div className="be-tb__scroll">
@@ -144,6 +149,25 @@ export function Toolbar({ mode, onCommand, onImages, onMode, extra }: ToolbarPro
                     if (files.length) onImages(files);
                   }}
                 />
+                {onFiles && (
+                  <>
+                    <button type="button" className="be-tb__btn" aria-label="Attach file" title="Attach file (upload, inserted as a link)" onMouseDown={keep} onClick={() => attachment.current?.click()}>
+                      {ICONS.attach}
+                    </button>
+                    <input
+                      ref={attachment}
+                      type="file"
+                      accept={ATTACHMENT_EXTENSIONS.map((e) => `.${e}`).join(',')}
+                      multiple
+                      hidden
+                      onChange={(e) => {
+                        const files = [...(e.target.files ?? [])];
+                        e.target.value = '';
+                        if (files.length) onFiles(files);
+                      }}
+                    />
+                  </>
+                )}
               </>
             )}
           </div>

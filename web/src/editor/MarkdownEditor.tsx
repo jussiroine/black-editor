@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { EditorView } from '@codemirror/view';
-import { COMMANDS, insertImageCommand } from './commands';
-import { uploadImages } from './paste';
+import { COMMANDS, insertFileLinkCommand, insertImageCommand } from './commands';
+import { isInlineImage, uploadFiles } from './paste';
 import { createEditorState, langConf, languageExtension, modeConf, modeExtension, type EditorCallbacks } from './setup';
 import { Toolbar } from './Toolbar';
 import './editor.css';
@@ -37,6 +37,8 @@ export interface MarkdownEditorHandle {
   insertText(text: string): void;
   /** Insert ![alt](url) on its own line at the cursor. */
   insertImage(url: string, alt?: string): void;
+  /** Insert [text](url) (a file attachment) on its own line at the cursor. */
+  insertFileLink(url: string, text: string): void;
   command(name: EditorCommandName): void;
 }
 
@@ -48,6 +50,11 @@ export interface MarkdownEditorProps {
   onChange(value: string): void;
   /** Upload a pasted, dropped or picked image; resolve to its public URL. */
   uploadImage(file: File): Promise<{ url: string }>;
+  /**
+   * Upload any other pasted, dropped or attached file; resolve to its public URL. It is inserted as a
+   * [name](url) link. Without it, files that aren't images fail with onUploadError.
+   */
+  uploadFile?(file: File): Promise<{ url: string }>;
   /** Called when an upload fails (the placeholder is removed). */
   onUploadError?(file: File, error: unknown): void;
   mode: EditorMode;
@@ -76,7 +83,11 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       const p = latest.current;
       p.onModeChange?.(p.mode === 'live' ? 'source' : 'live');
     },
-    upload: (file) => latest.current.uploadImage(file),
+    upload: (file) => {
+      const p = latest.current;
+      if (isInlineImage(file)) return p.uploadImage(file);
+      return p.uploadFile ? p.uploadFile(file) : Promise.reject(new Error('Only images can be uploaded here'));
+    },
     onError: (file, error) => latest.current.onUploadError?.(file, error),
   }).current;
 
@@ -128,10 +139,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     view.focus();
   };
 
-  const pickImages = (files: File[]) => {
+  const pickFiles = (files: File[]) => {
     const view = viewRef.current;
     if (!view) return;
-    void uploadImages(view, files, view.state.selection.main.head, callbacks);
+    void uploadFiles(view, files, view.state.selection.main.head, callbacks);
     view.focus();
   };
 
@@ -149,6 +160,11 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         if (!view) return;
         insertImageCommand(url, alt)(view);
       },
+      insertFileLink: (url, text) => {
+        const view = viewRef.current;
+        if (!view) return;
+        insertFileLinkCommand(url, text)(view);
+      },
       command: runCommand,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -161,7 +177,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         <Toolbar
           mode={mode}
           onCommand={runCommand}
-          onImages={pickImages}
+          onImages={pickFiles}
+          onFiles={latest.current.uploadFile ? pickFiles : undefined}
           onMode={(m) => {
             if (m !== latest.current.mode) latest.current.onModeChange?.(m);
           }}

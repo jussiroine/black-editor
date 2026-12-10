@@ -216,6 +216,20 @@
 .media-thumb:hover { border-color: var(--field-line); }
 .media-thumb[aria-pressed="true"] { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -2px; color: var(--text); }
 .media-empty { padding: 24px 0; }
+.media-kinds { display: inline-flex; padding: 3px; border: 1px solid var(--rule); border-radius: 9px; }
+.media-kind { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: 13px/1 var(--sans); cursor: pointer; }
+.media-kind:hover { color: var(--text); }
+.media-kind[aria-pressed="true"] { background: var(--code-bg); color: var(--text); font-weight: 600; }
+.media-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.media-file {
+  font: inherit; font-size: 14px; cursor: pointer; width: 100%; padding: 8px 12px;
+  display: flex; gap: 12px; justify-content: space-between; align-items: baseline; text-align: left;
+  border: 1px solid var(--rule); border-radius: 8px; background: var(--code-bg); color: var(--text);
+}
+.media-file:hover { border-color: var(--field-line); }
+.media-file[aria-pressed="true"] { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -2px; }
+.media-file-name { min-width: 0; overflow-wrap: anywhere; }
+.media-selected.media-selected--file { grid-template-columns: minmax(0, 1fr); }
 .media-error { display: grid; gap: 4px; justify-items: start; color: var(--warn); font-size: 14px; }
 .media-selected {
   position: sticky; bottom: -16px; z-index: 1;

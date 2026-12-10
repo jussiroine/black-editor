@@ -25,7 +25,8 @@
   align-items: center;
   gap: 12px;
   min-height: 49px;
-  padding: 6px max(var(--pad), calc((100% - var(--col)) / 2 - var(--be-hang)));
+  /* A little wider than the text column, so every button and the page's extras fit on a desktop. */
+  padding: 6px max(var(--pad), calc((100% - var(--col)) / 2 - var(--be-hang) - 56px));
   background: var(--bg);
   border-bottom: 1px solid var(--rule);
   font-family: var(--sans);
