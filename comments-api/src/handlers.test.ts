@@ -155,11 +155,14 @@ describe('POST /v1/notes/:noteId/comments', () => {
     expect(turnstile).not.toHaveBeenCalled();
   });
 
-  it('refuses unknown and old notes with 403 closed', async () => {
+  it('refuses notes not listed in /comments.json with 403 closed', async () => {
     expect(await handlePostComment(request(valid, { noteId: 'other-note' }), deps)).toMatchObject({ status: 403, jsonBody: { error: 'closed' } });
-    notes.set('old', { ...NOTE, id: 'old', date: '2026-09-01' }); // 103 days before NOW
-    expect(await handlePostComment(request(valid, { noteId: 'old' }), deps)).toMatchObject({ status: 403, jsonBody: { error: 'closed' } });
     expect(turnstile).not.toHaveBeenCalled();
+  });
+
+  it('takes comments on old notes: COMMENTS_OPEN_DAYS is 0, no time limit', async () => {
+    notes.set('old', { ...NOTE, id: 'old', date: '2009-03-01' });
+    expect(await handlePostComment(request(valid, { noteId: 'old' }), deps)).toMatchObject({ status: 202 });
   });
 
   it('answers 503 when the note list is unavailable', async () => {

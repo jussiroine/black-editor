@@ -17,8 +17,11 @@
 // Rules
 // ---------------------------------------------------------------------------------------------------
 
-/** A note takes new comments for this many days after its `date`. Comments stay visible after that. */
-export const COMMENTS_OPEN_DAYS = 90;
+/**
+ * A note takes new comments for this many days after its `date`; comments stay visible after that.
+ * 0 means no limit: every note that allows comments takes them (the setting since December 2026).
+ */
+export const COMMENTS_OPEN_DAYS = 0;
 
 export const LIMITS = {
   /** Name or nickname: required, shown publicly. */
@@ -176,7 +179,7 @@ export type SpamReason = keyof typeof SPAM_REASONS;
  *        202 also for a silently dropped comment (honeypot, duplicate, blocked IP or email), so bots learn nothing.
  *        400 { error: 'invalid', fields: { name?, email?, body? } } — messages fit to show beside the field.
  *        403 { error: 'challenge' }  Turnstile failed (wrong action, hostname or note id, expired, reused).
- *        403 { error: 'closed' }     Note unknown, `comments: false`, or older than COMMENTS_OPEN_DAYS.
+ *        403 { error: 'closed' }     Note unknown, `comments: false`, or older than COMMENTS_OPEN_DAYS (when that is not 0).
  *        429 { error: 'rate-limited' }
  *        413 for a body over 16 KB.
  *        503 { error: 'unavailable' }  The site's /comments.json or Turnstile siteverify can't be reached; try again.
@@ -212,7 +215,7 @@ export interface CommentSubmission {
 
 /**
  * The site's /comments.json, built with the site: every note that takes comments now, i.e. `comments`
- * is not false and its date is within COMMENTS_OPEN_DAYS of the build. The Function loads it (cached
+ * is not false and, unless COMMENTS_OPEN_DAYS is 0, its date is within that many days of the build. The Function loads it (cached
  * 10 minutes) and also checks the date itself, since a quiet site may go weeks between builds.
  */
 export interface CommentableNotes {

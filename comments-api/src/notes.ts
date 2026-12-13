@@ -41,11 +41,12 @@ function parseNotes(json: unknown): NoteInfo[] {
   return out;
 }
 
-/** True while a note with this date takes comments (COMMENTS_OPEN_DAYS from its date). */
-export function isOpen(note: Pick<NoteInfo, 'date'>, now: Date): boolean {
+/** True while a note with this date takes comments: always when openDays is 0, else for openDays from its date. */
+export function isOpen(note: Pick<NoteInfo, 'date'>, now: Date, openDays: number = COMMENTS_OPEN_DAYS): boolean {
   const date = Date.parse(note.date);
   if (Number.isNaN(date)) return false;
-  return now.getTime() - date <= COMMENTS_OPEN_DAYS * DAY_MS;
+  if (openDays <= 0) return true;
+  return now.getTime() - date <= openDays * DAY_MS;
 }
 
 export class NotesSource {

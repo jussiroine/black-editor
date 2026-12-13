@@ -21,10 +21,14 @@ describe('rateWindows', () => {
 describe('isOpen', () => {
   const now = new Date('2026-12-13T00:00:00Z');
   it('is open for 90 days after the note date', () => {
-    expect(isOpen({ date: '2026-12-13' }, now)).toBe(true);
-    expect(isOpen({ date: '2026-09-14' }, now)).toBe(true); // exactly 90 days
-    expect(isOpen({ date: '2026-09-13' }, now)).toBe(false);
-    expect(isOpen({ date: 'not a date' }, now)).toBe(false);
+    expect(isOpen({ date: '2026-12-13' }, now, 90)).toBe(true);
+    expect(isOpen({ date: '2026-09-14' }, now, 90)).toBe(true); // exactly 90 days
+    expect(isOpen({ date: '2026-09-13' }, now, 90)).toBe(false);
+    expect(isOpen({ date: 'not a date' }, now, 90)).toBe(false);
+    // 0, the current setting: no limit.
+    expect(isOpen({ date: '2009-01-01' }, now, 0)).toBe(true);
+    expect(isOpen({ date: '2009-01-01' }, now)).toBe(true);
+    expect(isOpen({ date: 'not a date' }, now, 0)).toBe(false);
   });
 });
 
