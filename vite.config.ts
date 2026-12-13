@@ -31,7 +31,7 @@ export default defineConfig({
   },
   test: {
     dir: r('.'),
-    include: ['server/**/*.test.ts', 'shared/**/*.test.ts', 'web/src/**/*.test.ts'],
+    include: ['server/**/*.test.ts', 'shared/**/*.test.ts', 'web/src/**/*.test.ts', 'comments-api/src/**/*.test.ts'],
     environment: 'node',
   },
 });

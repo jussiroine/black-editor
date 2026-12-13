@@ -24,6 +24,8 @@ param prodSiteUrl string
 @description('Commit author for publishes; leave both empty to let GitHub attribute commits to the app.')
 param commitAuthorName string
 param commitAuthorEmail string
+@description('Table endpoint of the comments storage account (https://<account>.table.core.windows.net); empty when comments aren\'t deployed.')
+param commentsTablesUrl string = ''
 
 var tenantId = tenant().tenantId
 
@@ -112,6 +114,8 @@ resource site 'Microsoft.Web/sites@2025-03-01' = {
         { name: 'ALLOWED_USER_OIDS', value: allowedUserOids }
         { name: 'DEV_SITE_URL', value: devSiteUrl }
         { name: 'PROD_SITE_URL', value: prodSiteUrl }
+        // Comment moderation (server/comments.ts); the identity's table role is in comments.bicep.
+        { name: 'COMMENTS_TABLES_URL', value: commentsTablesUrl }
         // CI uploads a prebuilt zip (dist + production node_modules): no Oryx build.
         { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
         // Mount the uploaded zip read-only instead of extracting it. Without this,

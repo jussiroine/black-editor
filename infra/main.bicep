@@ -96,10 +96,43 @@ param commitAuthorName string = 'Jussi Roine'
 @description('Commit author email: the account\'s public GitHub noreply address.')
 param commitAuthorEmail string = '1768944+jussiroine@users.noreply.github.com'
 
+// ---- Comments API (comments-api/, infra/modules/comments.bicep) ----------------
+
+@description('Deploy the public comments API (Flex Consumption Function, its storage account and tables). Off: nothing comments-related is created and the editor\'s COMMENTS_TABLES_URL is empty.')
+param deployComments bool = false
+
+@description('Storage account for the comments tables and the Function package. Globally unique, 3-24 lower-case letters and digits.')
+@minLength(3)
+@maxLength(24)
+param commentsStorageAccountName string = 'stcomments${kvSuffix}'
+
+@description('Name of the comments Function App (its default host is <name>.azurewebsites.net).')
+param commentsFunctionAppName string = 'black-editor-comments'
+
+@description('Custom domain of the comments API, served through Cloudflare.')
+param commentsCustomDomain string = 'comments.jussiroine.com'
+
+@description('Bind commentsCustomDomain to the Function App. DNS (TXT asuid.comments and a DNS-only CNAME) must exist first.')
+param commentsBindCustomDomain bool = false
+
+@description('Thumbprint of the Function App\'s site-scoped certificate for commentsCustomDomain, once it exists. deploy.sh looks it up.')
+param commentsCertThumbprint string = ''
+
+@description('Allow only Cloudflare IP ranges to reach the comments Function (SCM stays open for Entra-authenticated deploys). Turn on after the CNAME is proxied.')
+param commentsRestrictToCloudflare bool = false
+
+@description('Host names the Turnstile widget may run on (siteverify hostname check).')
+param commentsAllowedHostnames array = [
+  'jussiroine.com'
+  'blackhole-dev.azurewebsites.net'
+]
+
 var resourceGroupName = 'black-editor'
 var webAppName = 'black-editor'
 var imagesContainer = 'img'
 var draftsContainer = 'editor-drafts'
+// Known before either module runs, so the editor's setting doesn't wait on (or cycle with) the comments module.
+var commentsTablesUrl = deployComments ? 'https://${commentsStorageAccountName}.table.${environment().suffixes.storage}' : ''
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: resourceGroupName
@@ -132,6 +165,32 @@ module app 'modules/app.bicep' = {
     prodSiteUrl: prodSiteUrl
     commitAuthorName: commitAuthorName
     commitAuthorEmail: commitAuthorEmail
+    commentsTablesUrl: commentsTablesUrl
+  }
+}
+
+module comments 'modules/comments.bicep' = if (deployComments) {
+  name: 'black-editor-comments'
+  scope: rg
+  params: {
+    location: location
+    storageAccountName: commentsStorageAccountName
+    functionAppName: commentsFunctionAppName
+    planName: 'asp-black-editor-comments'
+    appInsightsName: 'appi-black-editor-comments'
+    logAnalyticsName: 'log-black-editor-comments'
+    keyVaultName: app.outputs.keyVaultName
+    editorPrincipalId: app.outputs.principalId
+    siteOrigins: [
+      prodSiteUrl
+      devSiteUrl
+    ]
+    allowedHostnames: commentsAllowedHostnames
+    customDomain: commentsCustomDomain
+    bindCustomDomain: commentsBindCustomDomain
+    customDomainCertThumbprint: commentsCertThumbprint
+    restrictToCloudflare: commentsRestrictToCloudflare
+    cloudflareIpRanges: cloudflareIpRanges
   }
 }
 
@@ -155,3 +214,9 @@ output customDomainVerificationId string = app.outputs.customDomainVerificationI
 output keyVaultName string = app.outputs.keyVaultName
 output keyVaultUri string = app.outputs.keyVaultUri
 output principalId string = app.outputs.principalId
+output commentsFunctionAppName string = deployComments ? comments!.outputs.functionAppName : ''
+output commentsFunctionAppId string = deployComments ? comments!.outputs.functionAppId : ''
+output commentsDefaultHostName string = deployComments ? comments!.outputs.defaultHostName : ''
+output commentsCustomDomainVerificationId string = deployComments ? comments!.outputs.customDomainVerificationId : ''
+output commentsStorageAccountName string = deployComments ? comments!.outputs.storageAccountName : ''
+output commentsTablesUrl string = commentsTablesUrl

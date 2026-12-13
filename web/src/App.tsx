@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SETUP_PATH } from '@shared/api';
 import type { Me, NotesIndexResponse, PublicConfig, TopicInfo } from '@shared/types';
 import { api } from './api';
 import { NotesBrowser } from './browser/NotesBrowser';
+import { CommentsPage } from './comments/CommentsPage';
+import { useCommentCounts } from './comments/useCommentCounts';
 import { NewNote } from './note/NewNote';
 import { NotePage } from './note/NotePage';
 import { ErrorPanel } from './ErrorPanel';
-import { navigate, useRoute } from './route';
+import { linkTo, navigate, useRoute } from './route';
 
 type Load<T> = { state: 'loading' } | { state: 'ok'; data: T } | { state: 'error'; error: unknown };
 
@@ -25,14 +27,25 @@ export function App() {
       (error: unknown) => setNotes((cur) => (cur.state === 'ok' ? cur : { state: 'error', error })),
     );
   };
-  const editing = route.name !== 'browser';
+  const editing = route.name !== 'browser' && route.name !== 'comments';
+  const comments = useCommentCounts();
+  // The comments page doesn't need the notes index (or GitHub): load it on the first page that does.
+  const needsNotes = route.name !== 'comments';
+  const notesRequested = useRef(false);
 
   useEffect(() => {
     api.me().then(setMe, () => undefined);
     api.config().then(setConfig, () => undefined);
     api.topics().then(setTopics, () => undefined);
-    loadNotes();
   }, []);
+
+  useEffect(() => {
+    if (!needsNotes || notesRequested.current) return;
+    notesRequested.current = true;
+    loadNotes();
+  }, [needsNotes]);
+
+  const pending = comments.counts?.pending ?? 0;
 
   return (
     <div className="shell">
@@ -47,6 +60,22 @@ export function App() {
         >
           Black Editor
         </a>
+        <nav className="topnav" aria-label="Sections">
+          <a href="/" onClick={linkTo('/')} aria-current={route.name === 'comments' ? undefined : 'page'}>
+            Notes
+          </a>
+          <a href="/comments" onClick={linkTo('/comments')} aria-current={route.name === 'comments' ? 'page' : undefined}>
+            Comments
+            {pending > 0 && (
+              <>
+                <span className="nav-badge" aria-hidden="true">
+                  {pending > 99 ? '99+' : pending}
+                </span>
+                <span className="visually-hidden">, {pending} waiting</span>
+              </>
+            )}
+          </a>
+        </nav>
         <span className="topbar-meta">
           {config && (
             <span title="Repository and branch">
@@ -59,7 +88,9 @@ export function App() {
       </header>
 
       <main className={editing ? 'main main-wide' : 'main'}>
-        {route.name === 'new' ? (
+        {route.name === 'comments' ? (
+          <CommentsPage counts={comments.counts} onChanged={comments.refresh} />
+        ) : route.name === 'new' ? (
           <NewNote />
         ) : (
           <>

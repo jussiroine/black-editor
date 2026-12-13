@@ -5,6 +5,9 @@ export const CSRF_VALUE = 'black-editor';
 /** Error code the API returns (503) until the GitHub App is created and installed. */
 export const ERR_GITHUB_APP_NOT_CONFIGURED = 'github-app-not-configured';
 
+/** Error code every /api/comments route returns (503) while COMMENTS_TABLES_URL is unset. */
+export const ERR_COMMENTS_NOT_CONFIGURED = 'comments-not-configured';
+
 export const SETUP_PATH = '/setup/github-app';
 
 /**
@@ -36,6 +39,10 @@ export const SETUP_PATH = '/setup/github-app';
  *                                        409 PublishConflict, 422 { error: 'invalid', message } when the
  *                                        front matter fails the site schema or the path is not allowed.
  *   GET    /api/deploys/:correlation     DeployStatus
+ *
+ *   /api/comments/...                    Comment moderation: the endpoints and bodies are in shared/comments.ts
+ *                                        ("Editor moderation API"). 503 { error: 'comments-not-configured' } on
+ *                                        every one of them while COMMENTS_TABLES_URL is unset.
  */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'] as const;

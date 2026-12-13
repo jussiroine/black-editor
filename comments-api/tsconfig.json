@@ -1,0 +1,11 @@
+{
+  // The Function, its tests and the shared contract. `npm run typecheck` here (CI runs it).
+  // Tests import vitest, which resolves from the repo root's node_modules.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "paths": {}
+  },
+  "include": ["src/**/*.ts", "../shared/comments.ts"]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "black-editor-comments-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Public comments API for jussiroine.com (comments.jussiroine.com), an Azure Function on Flex Consumption",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node24 --external:@azure/functions-core --sourcemap --legal-comments=none --outfile=dist/index.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "cd .. && npx --no-install vitest run comments-api",
+    "start": "func start"
+  },
+  "dependencies": {
+    "@azure/data-tables": "^13.3.2",
+    "@azure/functions": "^4.17.1",
+    "@azure/identity": "^4.14.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

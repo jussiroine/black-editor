@@ -8,6 +8,8 @@ import { z } from 'zod';
  */
 
 const url = z.url({ protocol: /^https?$/ }).transform((u) => u.replace(/\/+$/, ''));
+/** An empty app setting counts as unset (Bicep may write '' for an optional value). */
+const optionalUrl = z.preprocess((v) => (v === '' ? undefined : v), url.optional());
 const list = z
   .string()
   .transform((s) => s.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
@@ -31,6 +33,8 @@ const prodSchema = z.object({
   ALLOWED_USER_OIDS: list.pipe(z.array(z.string()).min(1, 'at least one object id')),
   DEV_SITE_URL: url,
   PROD_SITE_URL: url,
+  /** Optional even in production: unset, /api/comments answers 503 comments-not-configured. */
+  COMMENTS_TABLES_URL: optionalUrl,
   ...commitAuthor,
 });
 
@@ -48,6 +52,8 @@ const devSchema = z.object({
   ALLOWED_USER_OIDS: list.optional(),
   DEV_SITE_URL: url.default('https://blackhole-dev.azurewebsites.net'),
   PROD_SITE_URL: url.default('https://jussiroine.com'),
+  /** Used only together with DEV_AZURE_STORAGE=1; otherwise comments live in memory with sample data. */
+  COMMENTS_TABLES_URL: optionalUrl,
   /** Dev only: the signed-in user, since there is no Easy Auth locally. */
   DEV_USER_OID: z.string().min(1).optional(),
   DEV_USER_NAME: z.string().min(1).optional(),
@@ -76,6 +82,11 @@ export interface Config {
   allowedUserOids: string[];
   devSiteUrl: string;
   prodSiteUrl: string;
+  /**
+   * Table Storage endpoint of the comments tables (https://<account>.table.core.windows.net). Optional:
+   * without it the comment routes answer 503 in production, and use a memory store in dev.
+   */
+  commentsTablesUrl?: string;
   /** Author and committer of published commits; undefined lets GitHub attribute them to the app. */
   commitAuthor?: { name: string; email: string };
   /** Drafts and images in Azure Storage (always in production; in dev only with DEV_AZURE_STORAGE=1). */
@@ -119,6 +130,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       allowedUserOids: e.ALLOWED_USER_OIDS,
       devSiteUrl: e.DEV_SITE_URL,
       prodSiteUrl: e.PROD_SITE_URL,
+      commentsTablesUrl: e.COMMENTS_TABLES_URL,
       commitAuthor: author(e.COMMIT_AUTHOR_NAME, e.COMMIT_AUTHOR_EMAIL),
       azureStorage: true,
     };
@@ -147,6 +159,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     allowedUserOids: e.ALLOWED_USER_OIDS ?? (devUser ? [devUser.oid] : []),
     devSiteUrl: e.DEV_SITE_URL,
     prodSiteUrl: e.PROD_SITE_URL,
+    commentsTablesUrl: e.COMMENTS_TABLES_URL,
     commitAuthor: author(e.COMMIT_AUTHOR_NAME, e.COMMIT_AUTHOR_EMAIL),
     azureStorage: e.DEV_AZURE_STORAGE === '1',
     devUser,

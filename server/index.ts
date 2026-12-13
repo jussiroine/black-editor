@@ -3,8 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { DefaultAzureCredential } from '@azure/identity';
 import { BlobServiceClient } from '@azure/storage-blob';
+import { TableClient } from '@azure/data-tables';
+import { TABLES } from '@shared/comments';
 import { createApp } from './app';
 import { ConfigError, loadConfig, loadDotEnvLocal, type Config } from './config';
+import { MemoryCommentStore, seedDemoComments, TableCommentStore, type CommentStore } from './comments';
 import { BlobDraftStore, MemoryDraftStore, type DraftStore } from './drafts';
 import { GitHubProvider } from './github';
 import { BlobImageStore, MemoryImageStore, type ImageStore } from './images';
@@ -31,13 +34,32 @@ function readCommit(): string | undefined {
   }
 }
 
-/** Drafts and images in Azure Storage with the managed identity (or az login in dev), else in memory. */
-function createStores(cfg: Config): { drafts: DraftStore; images: ImageStore } {
-  if (!cfg.azureStorage) return { drafts: new MemoryDraftStore(), images: new MemoryImageStore() };
-  const blobs = new BlobServiceClient(cfg.storageAccountUrl, new DefaultAzureCredential());
+/**
+ * Drafts and images in Azure Storage with the managed identity (or az login in dev), else in memory.
+ * Comments: Table Storage when COMMENTS_TABLES_URL is set (in dev only with DEV_AZURE_STORAGE=1);
+ * unset in production, none (the routes answer 503); in dev, memory with sample comments.
+ */
+async function createStores(cfg: Config): Promise<{ drafts: DraftStore; images: ImageStore; comments?: CommentStore; commentsLabel: string }> {
+  const credential = cfg.azureStorage ? new DefaultAzureCredential() : undefined;
+  let comments: CommentStore | undefined;
+  let commentsLabel = 'off';
+  if (credential && cfg.commentsTablesUrl) {
+    const table = (name: string) => new TableClient(cfg.commentsTablesUrl!, name, credential);
+    comments = new TableCommentStore({ comments: table(TABLES.comments), inbox: table(TABLES.inbox), guards: table(TABLES.guards) });
+    commentsLabel = 'Azure Tables';
+  } else if (!cfg.production) {
+    const memory = new MemoryCommentStore();
+    await seedDemoComments(memory);
+    comments = memory;
+    commentsLabel = 'memory';
+  }
+  if (!credential) return { drafts: new MemoryDraftStore(), images: new MemoryImageStore(), comments, commentsLabel };
+  const blobs = new BlobServiceClient(cfg.storageAccountUrl, credential);
   return {
     drafts: new BlobDraftStore(blobs.getContainerClient(cfg.draftsContainer)),
     images: new BlobImageStore(blobs.getContainerClient(cfg.imagesContainer), `${cfg.storageAccountUrl}/${cfg.imagesContainer}`),
+    comments,
+    commentsLabel,
   };
 }
 
@@ -57,14 +79,14 @@ try {
 const secrets = createSecretStore(cfg);
 const github = new GitHubProvider(cfg, secrets);
 const webRoot = fileURLToPath(new URL('../web', import.meta.url));
-const { drafts, images } = createStores(cfg);
-const app = createApp({ cfg, secrets, github, drafts, images, version: readVersion(), commit: readCommit(), webRoot });
+const { drafts, images, comments, commentsLabel } = await createStores(cfg);
+const app = createApp({ cfg, secrets, github, drafts, images, comments, version: readVersion(), commit: readCommit(), webRoot });
 
 serve({ fetch: app.fetch, port: cfg.port }, (info) => {
   console.log(
     `[black-editor] listening on :${info.port} (${cfg.production ? 'production' : 'development'}, ` +
       `${cfg.repoFullName}@${cfg.branch}, secrets: ${cfg.keyVaultUrl ? 'Key Vault' : 'memory'}, ` +
       `github: ${!cfg.production && cfg.devGitHubToken ? 'GITHUB_TOKEN' : 'GitHub App'}, ` +
-      `storage: ${cfg.azureStorage ? 'Azure' : 'memory'})`,
+      `storage: ${cfg.azureStorage ? 'Azure' : 'memory'}, comments: ${commentsLabel})`,
   );
 });

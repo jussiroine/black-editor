@@ -18,6 +18,14 @@ import type {
   UploadedFile,
   FileListResponse,
 } from '@shared/types';
+import type {
+  BlockEntry,
+  CommentRef,
+  CommentStatus,
+  ModerationComment,
+  ModerationCounts,
+  ModerationList,
+} from '@shared/comments';
 
 export class ApiError extends Error {
   constructor(
@@ -95,4 +103,20 @@ export const api = {
 
   publish: (body: PublishRequest) => request<PublishResult>('/api/publish', json('POST', body)),
   deploy: (correlation: string) => request<DeployStatus>(`/api/deploys/${enc(correlation)}`),
+
+  /** Comment moderation (shared/comments.ts). 503 comments-not-configured until COMMENTS_TABLES_URL is set. */
+  comments: (status: CommentStatus, cursor?: string) =>
+    request<ModerationList>(`/api/comments?status=${status}${cursor ? `&cursor=${enc(cursor)}` : ''}`),
+  commentCounts: () => request<ModerationCounts>('/api/comments/counts'),
+  setCommentStatus: (ref: CommentRef, status: CommentStatus) =>
+    request<ModerationComment>(`/api/comments/${enc(ref.noteId)}/${enc(ref.id)}/status`, json('POST', { status })),
+  bulkCommentStatus: (items: CommentRef[], status: CommentStatus) =>
+    request<{ updated: number }>('/api/comments/bulk', json('POST', { items, status })),
+  replyToComment: (ref: CommentRef, body: string) =>
+    request<ModerationComment>(`/api/comments/${enc(ref.noteId)}/${enc(ref.id)}/reply`, json('POST', { body })),
+  deleteComment: (ref: CommentRef) => request<void>(`/api/comments/${enc(ref.noteId)}/${enc(ref.id)}`, { method: 'DELETE' }),
+  blocks: () => request<BlockEntry[]>('/api/comments/blocks'),
+  blockFrom: (kind: 'ip' | 'email', from: CommentRef) => request<BlockEntry>('/api/comments/blocks', json('POST', { kind, from })),
+  blockWord: (value: string) => request<BlockEntry>('/api/comments/blocks', json('POST', { kind: 'word', value })),
+  unblock: (key: string) => request<void>(`/api/comments/blocks/${enc(key)}`, { method: 'DELETE' }),
 };

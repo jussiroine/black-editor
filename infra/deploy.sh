@@ -16,12 +16,19 @@
 #   --unrestrict           Remove the Cloudflare-only access restriction.
 #   --kv-suffix <s>        Key Vault name suffix (kv-black-editor-<s>). Default: the
 #                          existing vault's suffix, else derived from the subscription id.
+#   --comments             Also deploy the public comments API (Flex Consumption Function,
+#                          storage account stcomments<kv-suffix>, tables) and generate its
+#                          IP hash key in Key Vault.
+#   --comments-bind-domain        Bind comments.jussiroine.com to the Function (DNS first).
+#   --comments-restrict-cloudflare  Allow only Cloudflare IP ranges to reach the Function.
+#   --comments-unrestrict  Remove the Function's Cloudflare-only restriction.
 #   -h, --help             Show this help.
 #
 # The site branch (app setting GITHUB_BRANCH) is kept as it is; set the
 # environment variable GITHUB_BRANCH to change it. A new app gets master.
 # Domain binding and the Cloudflare restriction are sticky: once in place,
-# re-runs keep them even without the flag.
+# re-runs keep them even without the flag. So are the comments API (once its
+# Function App exists) and its domain binding and restriction.
 #
 # Environment overrides: ALLOWED_USER_OIDS (comma list, default: you).
 set -euo pipefail
@@ -38,6 +45,12 @@ DEPLOY_APP_NAME="github-black-editor-deploy"
 GH_REPO="jussiroine/black-editor"
 GH_ENVIRONMENT="production"
 EASYAUTH_SECRET_NAME="easyauth-client-secret"
+COMMENTS_APP="black-editor-comments"
+COMMENTS_DOMAIN="comments.jussiroine.com"
+COMMENTS_IP_HASH_SECRET="comments-ip-hash-key"
+COMMENTS_TURNSTILE_SECRET="comments-turnstile-secret"
+COMMENTS_NTFY_URL_SECRET="comments-ntfy-topic-url"
+COMMENTS_NTFY_TOKEN_SECRET="comments-ntfy-token"
 DEFAULT_APP_ROLE_ID="00000000-0000-0000-0000-000000000000"
 GRAPH_APP_ID="00000003-0000-0000-c000-000000000000"
 GRAPH_USER_READ_ID="e1fe6dd8-ba31-4d61-89e7-88639da4683d"
@@ -48,6 +61,9 @@ TEMPLATE="$SCRIPT_DIR/main.bicep"
 BIND_DOMAIN=""
 RESTRICT=""
 KV_SUFFIX=""
+COMMENTS=""
+COMMENTS_BIND=""
+COMMENTS_RESTRICT=""
 
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 
@@ -57,6 +73,10 @@ while [[ $# -gt 0 ]]; do
     --restrict-cloudflare) RESTRICT=true ;;
     --unrestrict) RESTRICT=false ;;
     --kv-suffix) KV_SUFFIX="${2:?--kv-suffix needs a value}"; shift ;;
+    --comments) COMMENTS=true ;;
+    --comments-bind-domain) COMMENTS=true; COMMENTS_BIND=true ;;
+    --comments-restrict-cloudflare) COMMENTS=true; COMMENTS_RESTRICT=true ;;
+    --comments-unrestrict) COMMENTS_RESTRICT=false ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -230,6 +250,38 @@ RESTRICT="${RESTRICT:-false}"
 GITHUB_BRANCH="${GITHUB_BRANCH:-master}"
 [[ "$BIND_DOMAIN" == "true" ]] || CERT_THUMBPRINT=""
 
+# Comments API: sticky once the Function App exists.
+COMMENTS_THUMBPRINT=""
+if [[ "$RG_EXISTS" == "true" ]] && az functionapp show -g "$RG" -n "$COMMENTS_APP" -o none 2>/dev/null; then
+  if [[ -z "$COMMENTS" ]]; then
+    COMMENTS=true
+    info "Comments API $COMMENTS_APP exists; keeping it"
+  fi
+  if [[ -z "$COMMENTS_BIND" ]] && [[ -n "$(az functionapp config hostname list -g "$RG" --webapp-name "$COMMENTS_APP" \
+      --query "[?ends_with(name, '$COMMENTS_DOMAIN')].name | [0]" -o tsv)" ]]; then
+    COMMENTS_BIND=true
+    info "$COMMENTS_DOMAIN is already bound; keeping it"
+  fi
+  if [[ -z "$COMMENTS_RESTRICT" ]] && [[ "$(az functionapp config show -g "$RG" -n "$COMMENTS_APP" \
+      --query ipSecurityRestrictionsDefaultAction -o tsv)" == "Deny" ]]; then
+    COMMENTS_RESTRICT=true
+    info "Comments Cloudflare-only restriction is on; keeping it (use --comments-unrestrict to remove)"
+  fi
+  # Flex Consumption certificates are site-scoped (no CLI yet): read the bound thumbprint.
+  COMMENTS_THUMBPRINT="$(az functionapp show -g "$RG" -n "$COMMENTS_APP" \
+    --query "hostNameSslStates[?name=='$COMMENTS_DOMAIN' && sslState=='SniEnabled'].thumbprint | [0]" -o tsv)"
+fi
+COMMENTS="${COMMENTS:-false}"
+COMMENTS_BIND="${COMMENTS_BIND:-false}"
+COMMENTS_RESTRICT="${COMMENTS_RESTRICT:-false}"
+[[ "$COMMENTS_BIND" == "true" ]] || COMMENTS_THUMBPRINT=""
+if [[ "$COMMENTS" == "true" ]]; then
+  info "deployComments=true bind=$COMMENTS_BIND restrict=$COMMENTS_RESTRICT certThumbprint=${COMMENTS_THUMBPRINT:-none}"
+  if [[ "$COMMENTS_RESTRICT" == "true" && "$COMMENTS_BIND" != "true" ]]; then
+    warn "Restricting the comments Function to Cloudflare without $COMMENTS_DOMAIN bound leaves it unreachable."
+  fi
+fi
+
 if [[ "$BIND_DOMAIN" == "true" && -z "$CERT_THUMBPRINT" ]]; then
   info "Binding $DOMAIN and issuing a managed certificate. The Cloudflare CNAME must be DNS-only (grey)."
   if command -v dig >/dev/null; then
@@ -262,6 +314,12 @@ az deployment sub create \
     customDomainCertThumbprint="$CERT_THUMBPRINT" \
     restrictToCloudflare="$RESTRICT" \
     githubBranch="$GITHUB_BRANCH" \
+    deployComments="$COMMENTS" \
+    commentsFunctionAppName="$COMMENTS_APP" \
+    commentsCustomDomain="$COMMENTS_DOMAIN" \
+    commentsBindCustomDomain="$COMMENTS_BIND" \
+    commentsCertThumbprint="$COMMENTS_THUMBPRINT" \
+    commentsRestrictToCloudflare="$COMMENTS_RESTRICT" \
   -o none
 
 output() {
@@ -277,6 +335,17 @@ info "Web app $WEBAPP_ID"
 info "Default host $DEFAULT_HOST"
 info "Key Vault $KV_URI"
 info "Managed identity principal $PRINCIPAL_ID"
+COMMENTS_ID=""
+COMMENTS_HOST=""
+COMMENTS_VERIFICATION_ID=""
+if [[ "$COMMENTS" == "true" ]]; then
+  COMMENTS_ID="$(output commentsFunctionAppId)"
+  COMMENTS_HOST="$(output commentsDefaultHostName)"
+  COMMENTS_VERIFICATION_ID="$(output commentsCustomDomainVerificationId)"
+  info "Comments Function $COMMENTS_ID"
+  info "Comments default host $COMMENTS_HOST"
+  info "Comments tables $(output commentsTablesUrl)"
+fi
 
 # ---------------------------------------------------------------------------
 step "(e) Easy Auth client secret in Key Vault ($EASYAUTH_SECRET_NAME)"
@@ -317,6 +386,33 @@ az rest --method POST \
 az webapp restart --ids "$WEBAPP_ID" -o none
 info "Check the reference status with:"
 info "  az rest --method GET --url 'https://management.azure.com$WEBAPP_ID/config/configreferences/appsettings/MICROSOFT_PROVIDER_AUTHENTICATION_SECRET?api-version=2022-03-01' --query properties.status"
+
+if [[ "$COMMENTS" == "true" ]]; then
+  step "(e2) Comments API secrets in Key Vault"
+  # The IP hash key is random and never needs to leave the vault, so generate it here. Rotating it
+  # orphans existing IP blocks (their hashes no longer match), so only create it when missing.
+  if az keyvault secret show --vault-name "$KV_NAME" --name "$COMMENTS_IP_HASH_SECRET" -o none 2>/dev/null; then
+    info "$COMMENTS_IP_HASH_SECRET exists; leaving it alone"
+  else
+    info "Generating $COMMENTS_IP_HASH_SECRET (64 hex characters)"
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$TMP_DIR/ip-hash-key"
+    az keyvault secret set --vault-name "$KV_NAME" --name "$COMMENTS_IP_HASH_SECRET" \
+      --file "$TMP_DIR/ip-hash-key" --encoding utf-8 -o none
+    rm -f "$TMP_DIR/ip-hash-key"
+  fi
+  for name in "$COMMENTS_TURNSTILE_SECRET" "$COMMENTS_NTFY_URL_SECRET" "$COMMENTS_NTFY_TOKEN_SECRET"; do
+    if az keyvault secret show --vault-name "$KV_NAME" --name "$name" -o none 2>/dev/null; then
+      info "$name exists"
+    else
+      info "$name is not set yet (see next steps)"
+    fi
+  done
+  info "Refreshing Key Vault references on $COMMENTS_APP"
+  az rest --method POST \
+    --url "https://management.azure.com$COMMENTS_ID/config/configreferences/appsettings/refresh?api-version=2022-03-01" \
+    -o none 2>/dev/null || warn "Refresh call failed; references re-resolve within 24 h or on restart."
+  az functionapp restart --ids "$COMMENTS_ID" -o none || warn "Restart of $COMMENTS_APP failed."
+fi
 
 # ---------------------------------------------------------------------------
 step "(f) Entra app $DEPLOY_APP_NAME (GitHub Actions OIDC deploy)"
@@ -369,6 +465,18 @@ else
   info "Website Contributor on $APP already assigned"
 fi
 
+if [[ "$COMMENTS" == "true" ]]; then
+  if [[ "$(az role assignment list --assignee "$DEPLOY_SP_ID" --scope "$COMMENTS_ID" \
+      --role "Website Contributor" --query "length(@)" -o tsv)" == "0" ]]; then
+    info "Assigning Website Contributor on $COMMENTS_APP"
+    az role assignment create --assignee-object-id "$DEPLOY_SP_ID" \
+      --assignee-principal-type ServicePrincipal \
+      --role "Website Contributor" --scope "$COMMENTS_ID" -o none
+  else
+    info "Website Contributor on $COMMENTS_APP already assigned"
+  fi
+fi
+
 # ---------------------------------------------------------------------------
 step "(g) Next steps"
 cat <<EOF
@@ -398,3 +506,35 @@ Then:
 
 Current state: bindCustomDomain=$BIND_DOMAIN restrictToCloudflare=$RESTRICT
 EOF
+
+if [[ "$COMMENTS" == "true" ]]; then
+  cat <<EOF
+
+Comments API ($COMMENTS_APP, https://$COMMENTS_DOMAIN)
+  1. Cloudflare Turnstile: add a widget (Managed mode) for hostnames jussiroine.com and
+     blackhole-dev.azurewebsites.net. Its site key goes into the site; store its secret key:
+       az keyvault secret set --vault-name $KV_NAME --name $COMMENTS_TURNSTILE_SECRET --value '<secret key>'
+  2. ntfy (optional): pick a long random topic, subscribe to it in the ntfy app, then
+       az keyvault secret set --vault-name $KV_NAME --name $COMMENTS_NTFY_URL_SECRET --value 'https://ntfy.sh/<topic>'
+       az keyvault secret set --vault-name $KV_NAME --name $COMMENTS_NTFY_TOKEN_SECRET --value '<access token>'   (only for a protected topic)
+     Re-run this script afterwards (it refreshes the Key Vault references and restarts the Function).
+  3. GitHub ($GH_REPO): turn on the Function deploy job:
+       gh variable set COMMENTS_FUNCTION_APP --repo $GH_REPO --body $COMMENTS_APP
+     Until $COMMENTS_DOMAIN serves the Function, point its health check at the default host:
+       gh variable set COMMENTS_HEALTH_URL --repo $GH_REPO --body https://$COMMENTS_HOST/v1/health
+  4. Cloudflare DNS (zone jussiroine.com):
+       TXT    asuid.comments   $COMMENTS_VERIFICATION_ID
+       CNAME  comments         $COMMENTS_HOST     (DNS only / grey cloud for now)
+     Then:
+       a. infra/deploy.sh --comments-bind-domain   (binds the host name, SSL off)
+       b. Portal: $COMMENTS_APP > Custom domains > $COMMENTS_DOMAIN > Add binding >
+          App Service Managed Certificate (Flex Consumption certificates are site-scoped; no CLI yet).
+       c. infra/deploy.sh                          (picks up the certificate thumbprint)
+       d. Cloudflare: switch the CNAME to Proxied (orange), SSL/TLS Full (strict).
+       e. infra/deploy.sh --comments-restrict-cloudflare
+       f. gh variable delete COMMENTS_HEALTH_URL --repo $GH_REPO
+  The editor's identity already has Storage Table Data Contributor on the comments tables.
+
+Current state: deployComments=true bind=$COMMENTS_BIND restrict=$COMMENTS_RESTRICT
+EOF
+fi

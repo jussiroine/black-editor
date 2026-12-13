@@ -49,6 +49,9 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            comments-api/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -61,6 +64,32 @@ jobs:
 
       - name: Build
         run: npm run build # dist/server/index.js + dist/web/
+
+      # Comments API (comments-api/): its own dependencies, typecheck and bundle. Its tests already
+      # ran in `npm test` above (pure modules, no comments-api node_modules needed). Before the
+      # prune below: its typecheck resolves vitest's types from the root node_modules.
+      - name: Comments API - install
+        working-directory: comments-api
+        run: npm ci
+
+      - name: Comments API - typecheck
+        working-directory: comments-api
+        run: npm run typecheck
+
+      # One self-contained bundle (dist/index.js), so the package needs no node_modules.
+      - name: Comments API - build and package
+        working-directory: comments-api
+        run: |
+          npm run build
+          printf '{"commit":"%s"}\n' "$GITHUB_SHA" > dist/build.json
+          mkdir -p ../comments-package
+          cp -r dist host.json package.json ../comments-package/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: comments-api
+          path: comments-package
+          retention-days: 7
 
       # Keep only production dependencies. sharp's linux-x64 binary comes from
       # this install, which matches App Service Linux (glibc, x64).
@@ -127,6 +156,59 @@ jobs:
             fi
             if [ "$(date +%s)" -ge "$deadline" ]; then
               echo "::error::$HEALTH_URL did not serve ${GITHUB_SHA::7} within 15 minutes (last status: ${code:-none}, commit: ${live:-none})"
+              exit 1
+            fi
+            echo "Status ${code:-none}, commit ${live:-none}; retrying in 10 s"
+            sleep 10
+          done
+
+  # The comments API Function (Flex Consumption). Runs only once the repo variable
+  # COMMENTS_FUNCTION_APP names the Function App (infra/deploy.sh --comments creates it
+  # and gives the deploy identity Website Contributor on it).
+  deploy-comments:
+    needs: build
+    if: vars.COMMENTS_FUNCTION_APP != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://comments.jussiroine.com/v1/health
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: comments-api
+          path: comments-package
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Flex Consumption: the action detects the plan through the OIDC login and uploads the
+      # package to the app's deployment container. The bundle is prebuilt: no remote build.
+      - name: Deploy
+        uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ vars.COMMENTS_FUNCTION_APP }}
+          package: comments-package
+
+      # Behind Cloudflare the default host is blocked, so the default is the custom domain. Set the
+      # repo variable COMMENTS_HEALTH_URL to https://<app>.azurewebsites.net/v1/health until then.
+      - name: Wait for this commit on /v1/health
+        env:
+          HEALTH_URL: ${{ vars.COMMENTS_HEALTH_URL || 'https://comments.jussiroine.com/v1/health' }}
+        run: |
+          deadline=$(( $(date +%s) + 600 ))
+          while :; do
+            code=$(curl -sS -o health.json -w '%{http_code}' --max-time 15 "$HEALTH_URL" || true)
+            live=$(jq -r '.commit // empty' health.json 2>/dev/null || true)
+            if [ "$code" = "200" ] && [ "$live" = "$GITHUB_SHA" ]; then
+              echo "Healthy and serving ${GITHUB_SHA::7}: $(cat health.json)"
+              break
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::$HEALTH_URL did not serve ${GITHUB_SHA::7} within 10 minutes (last status: ${code:-none}, commit: ${live:-none})"
               exit 1
             fi
             echo "Status ${code:-none}, commit ${live:-none}; retrying in 10 s"

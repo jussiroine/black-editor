@@ -6,12 +6,14 @@ import { useEffect, useState } from 'react';
  *   /notes/<id>        edit an existing note (its draft, if there is one)
  *   /new               start a new note (creates draft new-<random>, then /drafts/<id>)
  *   /drafts/<draftId>  edit a draft; new notes live here until their first site publish
+ *   /comments          comment moderation (?tab=spam|approved|rejected|blocked; the ntfy push links here)
  */
 export type Route =
   | { name: 'browser' }
   | { name: 'note'; id: string }
   | { name: 'new' }
-  | { name: 'draft'; id: string };
+  | { name: 'draft'; id: string }
+  | { name: 'comments' };
 
 export function parseRoute(pathname: string): Route {
   const m = /^\/(notes|drafts)\/([^/]+)\/?$/.exec(pathname);
@@ -25,6 +27,7 @@ export function parseRoute(pathname: string): Route {
     return m[1] === 'notes' ? { name: 'note', id } : { name: 'draft', id };
   }
   if (/^\/new\/?$/.test(pathname)) return { name: 'new' };
+  if (/^\/comments\/?$/.test(pathname)) return { name: 'comments' };
   return { name: 'browser' };
 }
 

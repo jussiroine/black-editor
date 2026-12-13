@@ -1,0 +1,6 @@
+# Local `func azure functionapp publish`: ship the bundle only (CI packages dist, host.json, package.json).
+*
+!dist/
+!dist/**
+!host.json
+!package.json

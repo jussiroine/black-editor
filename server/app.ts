@@ -5,6 +5,7 @@ import { TOPICS } from '@vendor/utils/topics';
 import { ERR_GITHUB_APP_NOT_CONFIGURED } from '@shared/api';
 import type { NoteFileResponse, NotesIndexResponse, PublicConfig } from '@shared/types';
 import { authMiddleware, csrfMiddleware, type AppEnv } from './auth';
+import { commentRoutes, commentsNotConfigured, type CommentStore } from './comments';
 import type { Config } from './config';
 import { draftRoutes, type DraftStore } from './drafts';
 import { GitHubAppNotConfigured, type GitHubProvider } from './github';
@@ -21,6 +22,8 @@ export interface AppDeps {
   github: GitHubProvider;
   drafts: DraftStore;
   images: ImageStore;
+  /** Comment moderation; omit when COMMENTS_TABLES_URL is unset (the routes then answer 503). */
+  comments?: CommentStore;
   version: string;
   /** Git commit the build came from (dist/build.json, written by CI). */
   commit?: string;
@@ -53,7 +56,7 @@ function securityHeaders(cfg: Config): Record<string, string> {
   };
 }
 
-export function createApp({ cfg, secrets, github, drafts, images, version, commit, webRoot }: AppDeps) {
+export function createApp({ cfg, secrets, github, drafts, images, comments, version, commit, webRoot }: AppDeps) {
   const app = new Hono<AppEnv>();
   const headers = securityHeaders(cfg);
   const index = new NotesIndexCache(cfg.branch, cfg);
@@ -114,6 +117,7 @@ export function createApp({ cfg, secrets, github, drafts, images, version, commi
   if (!cfg.production && images instanceof MemoryImageStore) app.route(DEV_IMAGES_PATH, devImageRoutes(images));
   app.route('/api/publish', publishRoutes({ cfg, github, index, drafts }));
   app.route('/api/deploys', deployRoutes(github, cfg));
+  app.route('/api/comments', comments ? commentRoutes(comments) : commentsNotConfigured());
 
   app.all('/api/*', (c) => c.json({ error: 'not-found' }, 404));
 

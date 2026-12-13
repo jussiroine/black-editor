@@ -16,6 +16,8 @@ The Electron app that used to live here is archived on branch `archive/electron`
 | Run the build | `npm start` |
 | Validate infra | `az bicep build --file infra/main.bicep` |
 | Lint the deploy script | `bash -n infra/deploy.sh && shellcheck infra/deploy.sh` |
+| Comments API: install, typecheck, build | `cd comments-api && npm install && npm run typecheck && npm run build` → `comments-api/dist/index.js` |
+| Comments API: tests | root `npm test` (includes `comments-api/src/**/*.test.ts`) |
 
 Run typecheck, tests and the build before calling work done; CI runs the same.
 
@@ -31,18 +33,32 @@ Run typecheck, tests and the build before calling work done; CI runs the same.
 ```
 server/    index.ts (entry, store wiring), app.ts (routes), config.ts (env contract), auth.ts, secrets.ts,
            github.ts, notes-index.ts, setup.ts (GitHub App manifest flow), drafts.ts, images.ts
-           (upload pipeline, media library), files.ts (file attachments, img/files/), publish.ts (publish + deploy status); *.test.ts beside the code
-web/src/   App.tsx, browser/ (notes browser); later editor/, frontmatter/, preview/, media/, publish/
-shared/    api.ts (API contract, CSRF header), types.ts
-infra/     main.bicep, modules/{app,storage,hostname-sni}.bicep, deploy.sh
+           (upload pipeline, media library), files.ts (file attachments, img/files/), publish.ts (publish + deploy status),
+           comments.ts (comment moderation: Table Storage store, rules, /api/comments routes); *.test.ts beside the code
+web/src/   App.tsx, browser/ (notes browser), comments/ (moderation page at /comments); later editor/, frontmatter/, preview/, media/, publish/
+shared/    api.ts (API contract, CSRF header), types.ts, comments.ts (comments contract, shared with comments-api/)
+comments-api/   public comments API (comments.jussiroine.com), its own package.json/lockfile and tsconfig.
+           src/index.ts (function registration, wiring), handlers.ts (GET/POST/health, the POST pipeline),
+           config.ts (env contract), spam.ts (content score), validate.ts, notes.ts (/comments.json cache),
+           turnstile.ts, ntfy.ts, store.ts (storage interface, key helpers), table-store.ts (Azure Tables),
+           purge.ts (nightly timer); testing/memory-store.ts (fake); *.test.ts beside the code. host.json
+infra/     main.bicep, modules/{app,storage,hostname-sni,comments}.bicep, deploy.sh
 vendor/blackhole/   submodule, pinned
 ```
+
+### Comments API (`comments-api/`)
+
+- Azure Functions, Node.js v4 programming model, Flex Consumption, Node 24. esbuild bundles everything except `@azure/functions-core` (supplied by the host) into one CommonJS `dist/index.js` (`package.json` `main`); the deploy package is `dist/`, `host.json` and `package.json`, no `node_modules`. `host.json` sets `routePrefix: ""`, so routes are `/v1/...`.
+- It imports `../../shared/comments` by relative path (no aliases). Keep `handlers.ts`, `spam.ts`, `validate.ts`, `notes.ts`, `turnstile.ts`, `ntfy.ts`, `purge.ts` and `store.ts` free of Azure SDK imports: the root Vitest run loads them without comments-api's `node_modules`. Only `index.ts` and `table-store.ts` import `@azure/*`.
+- Settings (validated in `config.ts`, set by `infra/modules/comments.bicep`): `COMMENTS_TABLES_URL`, `COMMENTS_SITE_URLS`, `ALLOWED_HOSTNAMES`, `TURNSTILE_SECRET`, `IP_HASH_KEY`; optional `NTFY_TOPIC_URL`, `NTFY_TOKEN`. Secrets are Key Vault references (`comments-turnstile-secret`, `comments-ip-hash-key`, `comments-ntfy-topic-url`, `comments-ntfy-token`); an unresolved reference counts as unset. With invalid settings every route answers 503 and the log names the settings.
+- Never store or log a raw IP, an email or comment text in logs; only the HMAC of the IP (`ipHash`). ntfy gets the name and note title only.
+- Tables are created by Bicep, not by the code. CORS (prod and dev site origins) and the Cloudflare-only restriction are App Service settings in Bicep; the code sets no CORS headers.
 
 Path aliases: `@shared/*` → `shared/*`, `@vendor/*` → `vendor/blackhole/src/*`.
 
 ## Environment contract (App Service app settings)
 
-Set by `infra/modules/app.bicep`; validated with zod in `server/config.ts`, where production requires all of them except the optional commit author. If you add a setting, update both files and the table below.
+Set by `infra/modules/app.bicep`; validated with zod in `server/config.ts`, where production requires all of them except the optional commit author and `COMMENTS_TABLES_URL`. If you add a setting, update both files and the table below.
 
 | Variable | Value |
 |---|---|
@@ -56,11 +72,12 @@ Set by `infra/modules/app.bicep`; validated with zod in `server/config.ts`, wher
 | `ALLOWED_USER_OIDS` | Comma list of Entra object ids |
 | `DEV_SITE_URL` / `PROD_SITE_URL` | `https://blackhole-dev.azurewebsites.net` / `https://jussiroine.com` |
 | `COMMIT_AUTHOR_NAME` / `COMMIT_AUTHOR_EMAIL` | Optional, both or neither: `Jussi Roine` / `1768944+jussiroine@users.noreply.github.com` (public noreply address). Unset: GitHub attributes publish commits to the app |
+| `COMMENTS_TABLES_URL` | Optional, even in production: the Table Storage endpoint of the comments tables (`Comments`, `Inbox`, `Guards`), e.g. `https://<account>.table.core.windows.net`, reached with the managed identity. Unset (or empty): every `/api/comments` route answers 503 `comments-not-configured` and the page says comments aren't set up yet, so the editor can deploy before the comments infrastructure exists |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` (CI ships a prebuilt zip) |
 | `WEBSITE_RUN_FROM_PACKAGE` | `1`: the zip is mounted read-only, so the server must never write under its own directory |
 | `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET` | Key Vault reference to `easyauth-client-secret` (read by Easy Auth, not by the app) |
 
-Dev only (`.env.local`, git-ignored): `DEV_USER_OID`, `DEV_USER_NAME`, `GITHUB_TOKEN`; optional `KEY_VAULT_URL`, and `DEV_AZURE_STORAGE=1` to use the real storage containers with your `az login` identity. Without it, drafts and images live in memory and images are served from `/api/dev-images/*`.
+Dev only (`.env.local`, git-ignored): `DEV_USER_OID`, `DEV_USER_NAME`, `GITHUB_TOKEN`; optional `KEY_VAULT_URL`, and `DEV_AZURE_STORAGE=1` to use the real storage containers with your `az login` identity. Without it, drafts and images live in memory and images are served from `/api/dev-images/*`. Comments use Table Storage in dev only with `DEV_AZURE_STORAGE=1` and `COMMENTS_TABLES_URL` both set; otherwise a memory store seeded with sample comments (`seedDemoComments`), so `/comments` works without GitHub or Azure.
 
 When you run the dev server against the real repo, never publish from it unless you mean to: `POST /api/publish` commits to `GITHUB_BRANCH` and dispatches the deploy workflow.
 
@@ -88,6 +105,7 @@ The names live in `server/secrets.ts` (`SECRET`). The web app identity has *Key 
 - **CI/CD:** a push to `master`, or a manual dispatch from any branch, runs `.github/workflows/deploy.yml`: build, typecheck, test, prune to production deps, then zip `dist node_modules package.json`, `az webapp deploy --type zip --track-status false`, and a health check that waits until `/api/health` reports this commit (`dist/build.json`). It logs in to Azure with OIDC (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` secrets; the `production` environment). The deploy identity is `github-black-editor-deploy`, with *Website Contributor* on the web app only.
 - **Infra:** `infra/deploy.sh` (idempotent, needs `az login`) with the flags `--bind-domain`, `--restrict-cloudflare`, `--unrestrict` and `--kv-suffix`. Don't run it, or any state-changing `az` or `gh` command, unless the user asks.
 - **Domain:** `editor.jussiroine.com` is a Cloudflare CNAME to `black-editor.azurewebsites.net` (proxied, Full strict), served by an App Service managed certificate. The web app only accepts Cloudflare IPs once `--restrict-cloudflare` has run; the Cloudflare ranges are a parameter default in `infra/main.bicep`.
+- **Comments API:** `infra/deploy.sh --comments` (then `--comments-bind-domain`, `--comments-restrict-cloudflare`, `--comments-unrestrict`; all sticky) deploys `infra/modules/comments.bicep` (`deployComments`, off by default) and generates `comments-ip-hash-key`. CI's `deploy-comments` job runs only when the repo variable `COMMENTS_FUNCTION_APP` is set: `Azure/functions-action@v1` with the prebuilt package, then a wait for this commit on `/v1/health` (`COMMENTS_HEALTH_URL` overrides `https://comments.jussiroine.com/v1/health`). The Function's certificate is site-scoped (Flex Consumption), added in the portal; `deploy.sh` reads its thumbprint so re-runs keep the SNI binding.
 - ARM API versions in Bicep must be ones the Bicep CLI has types for (no `BCP081` warnings).
 
 ## Updating the site submodule

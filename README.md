@@ -31,10 +31,11 @@ Browser (React SPA)                          black-editor Web App (Linux, Node 2
 ```
 server/            Hono API on Node 24: config, auth, GitHub App, notes index, drafts, images, publishing, setup flow
 web/               Vite + React 19 SPA (web/src: App, browser/, later editor/, frontmatter/, preview/, media/, publish/)
-shared/            Types and API contract shared by server and web
+shared/            Types and API contract shared by server and web (comments.ts also with comments-api)
+comments-api/      Public comments API: Azure Functions (Node 24, Flex Consumption) at comments.jussiroine.com
 vendor/blackhole/  git submodule: the site repo (schema, helpers, styles)
 infra/             Bicep (main.bicep + modules/) and deploy.sh
-.github/workflows/deploy.yml   Build, test and deploy to the web app
+.github/workflows/deploy.yml   Build, test and deploy to the web app (and the comments Function)
 ```
 
 ### API
@@ -47,6 +48,7 @@ The contract is [`shared/api.ts`](shared/api.ts) (endpoints) and [`shared/types.
 - **File attachments:** `POST /api/files` (multipart), for PDFs, archives, Office documents, scripts and other files a note links to. Only the extensions in `ATTACHMENT_EXTENSIONS` (`shared/api.ts`) are accepted: no HTML, SVG, JavaScript or executables, since the files are public. The content must match the extension (PDF, ZIP and other magic bytes; UTF-8 text for text formats), and the content type comes from the extension: text formats are served as `text/plain` (JSON and CSV with their own types), and archives and Office files download. The file is stored as uploaded, at most 50 MB, under `img/files/<yyyy>/<mm>/<slug>[-n].<ext>` in the images container, never overwriting. In the editor, the toolbar's paperclip, paste and drop attach a file as a `[name](url)` link (images still go through the image pipeline), and the Media dialog has a Files view. `GET /api/files?prefix=yyyy/mm/` lists a month.
 - **Publishing:** `POST /api/publish` validates the path and the front matter against the site's schema (422), refuses a stale `baseSha` with the current file (409), and commits one file through the contents API as `Note: <title>` or `Update: <title>`. Target `site` commits to `GITHUB_BRANCH`: on `master` the push deploys prod, otherwise the server dispatches a dev deploy of that branch. Target `dev` force-resets `editor/<note id>` to the branch head, commits there and dispatches a dev deploy of it.
 - **Deploy status:** `GET /api/deploys/:correlation` finds the workflow run (by commit for a prod push, by the `[correlation]` in the run name for a dispatch) and returns its steps.
+- **Comment moderation:** `/api/comments/...`, specified in [`shared/comments.ts`](shared/comments.ts) ("Editor moderation API"), implemented in `server/comments.ts` over the `Comments`, `Inbox` and `Guards` tables that the public comments API writes. Lists (pending and spam from the Inbox, approved and rejected from Comments, newest first, 50 a page), counts for the navigation badge, status changes (single and bulk), owner replies one level deep (replying approves a pending comment), delete (with its replies), and blocks by sender, email or word (blocking from a comment also marks it spam; an IP hash never leaves the server). Each change writes the Comments row before the Inbox row and is safe to repeat; listing the queue repairs Inbox rows that disagree. The page is `/comments` (the ntfy push links there): Inbox, Likely spam, Approved, Rejected and Blocked tabs, with keys `j`/`k`, `a`, `r`, `s`, `x` and `Enter`. Without `COMMENTS_TABLES_URL` the routes answer 503 and the page says comments aren't set up yet.
 
 ## Local development
 
@@ -74,6 +76,9 @@ GITHUB_TOKEN=github_pat_...
 # Optional: use the real drafts and images containers; without it, both live in memory
 # and uploaded images are served from /api/dev-images/.
 # DEV_AZURE_STORAGE=1
+# Optional, with DEV_AZURE_STORAGE=1: moderate the real comments tables. Without both,
+# /comments uses an in-memory store with a few sample comments.
+# COMMENTS_TABLES_URL=https://<account>.table.core.windows.net
 ```
 
 With `DEV_AZURE_STORAGE=1`, storage calls use `DefaultAzureCredential`, so `az login` gives the dev server your own identity (you need *Storage Blob Data Contributor* on the containers you touch). Publishing always goes to the real repository and branch: with a token that can write, `POST /api/publish` commits and starts deploys.
@@ -127,6 +132,7 @@ The custom-domain binding and the Cloudflare restriction are sticky: once applie
 
 1. **Build** (Node 24): checkout with submodules, `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, `npm ci --omit=dev`, then zip `dist/`, `node_modules/` and `package.json`.
 2. **Deploy** (environment `production`): OIDC login, `az webapp deploy --type zip` (the app runs from the package, `WEBSITE_RUN_FROM_PACKAGE=1`), then poll `/api/health` until it reports the commit just built (15-minute timeout). Azure's own start-up tracking is not waited on.
+3. **Deploy comments** (only when the repo variable `COMMENTS_FUNCTION_APP` is set): the build job also installs, typechecks and bundles `comments-api/`; this job deploys the package with `Azure/functions-action` and polls `/v1/health` for the commit (variable `COMMENTS_HEALTH_URL` overrides `https://comments.jussiroine.com/v1/health`). See [Comments API](#comments-api).
 
 Repository settings:
 
@@ -157,6 +163,42 @@ The Cloudflare IP ranges are embedded in `infra/main.bicep` (`cloudflareIpRanges
 ### One-time GitHub App setup
 
 After the first deploy, while signed in, open **https://editor.jussiroine.com/setup/github-app** (or the `azurewebsites.net` address before the domain works). It uses GitHub's app-manifest flow to create the `black-editor` GitHub App (Contents read/write, Actions read/write, Metadata read) and stores its credentials in Key Vault. Then install the app on `jussiroine/blackhole` only.
+
+## Comments API
+
+Readers' comments on jussiroine.com go to a small public API at **https://comments.jussiroine.com**, in [`comments-api/`](comments-api/): an Azure Functions app (Node.js v4 programming model, TypeScript, bundled by esbuild into one `dist/index.js`) on a Flex Consumption plan. The contract, shared with the editor's moderation page and mirrored by the site's comment section, is [`shared/comments.ts`](shared/comments.ts).
+
+| Route | |
+|---|---|
+| `GET /v1/notes/:noteId/comments` | Approved comments, oldest first, owner replies right after their parent. `Cache-Control: public, max-age=60, s-maxage=60` |
+| `POST /v1/notes/:noteId/comments` | `CommentSubmission` → 202 `{ status: 'received' }`, also for silently dropped ones; 400 with per-field messages, 403 `challenge` / `closed`, 413, 429, 503 |
+| `GET /v1/health` | `{ ok, commit }`; 503 when the configuration is invalid |
+
+A POST runs the cheapest checks first: 16 KB cap, JSON, honeypot (`website`), fields (`LIMITS`), the note is open (listed in the site's `/comments.json`, read from every origin in `COMMENTS_SITE_URLS` and cached ten minutes, and dated within `COMMENTS_OPEN_DAYS`), Cloudflare Turnstile siteverify (action `comment`, an allowed hostname, `cdata` = the note id), the blocklist (a blocked sender or email is dropped; blocked words count towards the score), rate limits (per IP hash per 10 minutes and per day, and site-wide per day, in the `Guards` table), a duplicate body on the same note within 24 hours (dropped), then the content score (`comments-api/src/spam.ts`). The comment is stored as `pending`, or `spam` at `SPAM_THRESHOLD`, with an Inbox row; a pending one pings ntfy (name and note title only, at most once per `NOTIFY_COOLDOWN_MINUTES`). A nightly timer purges spam and rejected comments after `PURGE_AFTER_DAYS` and rate rows after two days.
+
+The client IP comes from `CF-Connecting-IP` (trusted once the Function only accepts Cloudflare's ranges), else the first `X-Forwarded-For` entry, and is only ever stored or logged as an HMAC-SHA256 with `IP_HASH_KEY`.
+
+**Settings** (app settings from `infra/modules/comments.bicep`, validated at start-up in `comments-api/src/config.ts`):
+
+| Variable | Value |
+|---|---|
+| `COMMENTS_TABLES_URL` | `https://stcomments<suffix>.table.core.windows.net` |
+| `COMMENTS_SITE_URLS` | `https://jussiroine.com,https://blackhole-dev.azurewebsites.net` |
+| `ALLOWED_HOSTNAMES` | `jussiroine.com,blackhole-dev.azurewebsites.net` |
+| `TURNSTILE_SECRET` | Key Vault reference to `comments-turnstile-secret` |
+| `IP_HASH_KEY` | Key Vault reference to `comments-ip-hash-key` (generated by `deploy.sh --comments`) |
+| `NTFY_TOPIC_URL` / `NTFY_TOKEN` | Optional Key Vault references to `comments-ntfy-topic-url` / `comments-ntfy-token`; unresolved means off |
+
+**Development:** `cd comments-api && npm install`, then `npm run typecheck` and `npm run build`. The tests (`comments-api/src/*.test.ts`) run with the root `npm test`; they use fakes, so they don't need comments-api's own `node_modules`. To run it locally, use Azure Functions Core Tools (`func start` after a build) with a git-ignored `comments-api/local.settings.json` holding the settings above (plus `AzureWebJobsStorage`) and an `az login` that has *Storage Table Data Contributor* on the account.
+
+**Infrastructure:** off until `infra/deploy.sh --comments` (Bicep parameter `deployComments`). Then, in `black-editor`: storage account `stcomments<suffix>` (shared-key access off, TLS 1.2, no public blobs) with the `Comments`, `Inbox` and `Guards` tables and the `app-package` deployment container; Flex Consumption plan `asp-black-editor-comments` and Function App `black-editor-comments` (Node 24, system-assigned identity for host storage, deployment and tables, at most 10 instances of 512 MB); Application Insights with local auth off; CORS for the prod and dev site origins. Roles: the Function gets *Storage Blob Data Owner* and *Storage Table Data Contributor* on the account, *Key Vault Secrets User* on the vault and *Monitoring Metrics Publisher* on Application Insights; the editor gets *Storage Table Data Contributor* on the account (its `COMMENTS_TABLES_URL` is set to match); the deploy identity gets *Website Contributor* on the Function App. `deploy.sh` prints the remaining manual steps:
+
+1. A Turnstile widget for `jussiroine.com` and `blackhole-dev.azurewebsites.net`; its secret key goes to Key Vault as `comments-turnstile-secret`, its site key into the site.
+2. Optionally an ntfy topic (a long random name) in `comments-ntfy-topic-url`, and a token in `comments-ntfy-token` for a protected topic. Re-run `deploy.sh` to refresh the references.
+3. The repo variable `COMMENTS_FUNCTION_APP=black-editor-comments`, which turns on the workflow's `deploy-comments` job (Azure/functions-action, then a wait for this commit on `/v1/health`), and `COMMENTS_HEALTH_URL=https://black-editor-comments.azurewebsites.net/v1/health` until the domain works.
+4. Cloudflare DNS: `TXT asuid.comments` and a DNS-only `CNAME comments`; `infra/deploy.sh --comments-bind-domain`; add the App Service managed certificate in the portal (Flex Consumption certificates are site-scoped, with no CLI yet); `infra/deploy.sh` again to keep its thumbprint; proxy the record (Full strict); `infra/deploy.sh --comments-restrict-cloudflare`; delete `COMMENTS_HEALTH_URL`.
+
+Cloudflare doesn't vary its cache on `Origin`, so if you add a cache rule for the GET, keep the dev site's requests out of it (or include the `Origin` header in the cache key): the platform's CORS answer names one origin.
 
 ## Security model
 

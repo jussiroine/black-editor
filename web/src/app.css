@@ -30,8 +30,20 @@ code { font-family: var(--mono); font-size: 0.9em; }
   background: var(--bg);
   border-bottom: 1px solid var(--rule);
 }
-.brand { color: var(--text); font-weight: 650; text-decoration: none; letter-spacing: -0.005em; }
+.brand { white-space: nowrap; color: var(--text); font-weight: 650; text-decoration: none; letter-spacing: -0.005em; }
 .brand:hover { color: var(--text); }
+.topnav { display: flex; gap: 4px; margin-right: auto; font-size: 14px; }
+.topnav a {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px; border-radius: 6px; color: var(--text-2); text-decoration: none;
+}
+.topnav a:hover { color: var(--text); background: var(--code-bg); }
+.topnav a[aria-current="page"] { color: var(--text); font-weight: 600; }
+.nav-badge {
+  min-width: 18px; padding: 0 5px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 650; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
+  background: var(--accent); color: var(--bg);
+}
 .topbar-meta { display: flex; gap: 16px; align-items: center; color: var(--text-2); font-size: 14px; flex-wrap: wrap; justify-content: flex-end; }
 .main { width: 100%; max-width: 960px; margin: 0 auto; padding: 24px var(--pad) 64px; }
 .main-wide { max-width: 1280px; padding-top: 0; }
@@ -131,5 +143,8 @@ a.btn { display: inline-block; text-decoration: none; }
 @media (max-width: 600px) {
   :root { --pad: 16px; }
   .topbar-meta > span:first-child { display: none; }
+  .topbar { gap: 12px; }
+  .topbar-meta > span { display: none; }
+  .topnav a, .topbar-meta a { white-space: nowrap; }
   .browser-head { flex-wrap: wrap; }
 }
