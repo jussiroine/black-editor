@@ -35,6 +35,11 @@ describe('validate', () => {
     expect(issues.some((i) => i.field === 'date')).toBe(true);
     expect(issues.some((i) => i.field === 'tags')).toBe(true);
   });
+  it('accepts an updated date and rejects one that is not a date', () => {
+    expect(validate({ title: 'T', date: '2014-03-12', updated: '2026-12-17' })).toEqual([]);
+    const issues = validate({ title: 'T', date: '2014-03-12', updated: 'later' });
+    expect(issues).toEqual([{ field: 'updated', message: 'Not a date (use YYYY-MM-DD)' }]);
+  });
   it('requires title and date', () => {
     const fields = validate({}).map((i) => i.field);
     expect(fields).toContain('title');

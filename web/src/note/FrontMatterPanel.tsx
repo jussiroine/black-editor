@@ -5,7 +5,7 @@ import type { FrontMatterValue } from '@shared/frontmatter';
 import { ConfirmButton, Field, Switch, TextInput } from './fields';
 import { isoDay, SUMMARY_MAX, todayUtc, type Issue } from './model';
 
-const KNOWN = new Set(['title', 'date', 'summary', 'tags', 'description', 'image', 'draft', 'slug']);
+const KNOWN = new Set(['title', 'date', 'updated', 'summary', 'tags', 'description', 'image', 'draft', 'slug']);
 
 export interface FrontMatterPanelProps {
   data: Record<string, unknown>;
@@ -91,6 +91,7 @@ function Form(p: FrontMatterPanelProps) {
   const issue = (field: string) => p.issues.find((i) => i.field === field)?.message;
   const locked = Boolean(p.yamlError);
   const date = isoDay(d.date);
+  const updated = isoDay(d.updated);
   const summary = str(d.summary);
   const tags = Array.isArray(d.tags) ? d.tags.map(str) : [];
   const known = new Set(p.topics.map((t) => t.slug));
@@ -167,6 +168,41 @@ function Form(p: FrontMatterPanelProps) {
           aria-invalid={!!issue('date') || undefined}
           onChange={(e) => e.target.value && p.onField('date', e.target.value)}
         />
+      </Field>
+
+      <Field
+        label="Updated"
+        htmlFor={id('updated')}
+        error={issue('updated')}
+        hint={!updated ? 'Set when you meaningfully revise the note; leave empty for small fixes. The site shows it as "Updated …".' : undefined}
+        warn={
+          updated && date && updated <= date
+            ? 'Not later than the date, so the site ignores it.'
+            : updated > todayUtc()
+              ? 'This date is in the future.'
+              : undefined
+        }
+      >
+        <div className="fm-inline">
+          <input
+            id={id('updated')}
+            type="date"
+            className="field fm-date"
+            value={updated}
+            aria-invalid={!!issue('updated') || undefined}
+            onChange={(e) => p.onField('updated', e.target.value)}
+          />
+          {updated !== todayUtc() && (
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => p.onField('updated', todayUtc())}>
+              Today
+            </button>
+          )}
+          {updated && (
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => p.onField('updated', '')}>
+              Clear
+            </button>
+          )}
+        </div>
       </Field>
 
       <Field
