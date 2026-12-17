@@ -7,7 +7,7 @@ import { isoDay, SUMMARY_MAX, todayUtc, type Issue } from './model';
 
 const KNOWN = new Set([
   'title', 'date', 'updated', 'summary', 'tags', 'description', 'image', 'draft', 'slug',
-  'freshness', 'reviewed', 'freshnessNote', 'supersededBy',
+  'freshness', 'reviewed', 'freshnessNote', 'supersededBy', 'inShort',
 ]);
 
 /** The site's freshness values (src/content.schema.ts) and how the note page labels them. */
@@ -233,6 +233,15 @@ function Form(p: FrontMatterPanelProps) {
         hint={!summary && p.summaryFallback ? 'While empty, lists show the grey sentence (from the description or the body).' : undefined}
       >
         <TextInput id={id('summary')} value={summary} placeholder={p.summaryFallback || 'One line for lists'} onValue={(v) => p.onField('summary', v)} />
+      </Field>
+
+      <Field
+        label="In short"
+        htmlFor={id('inShort')}
+        error={issue('inShort')}
+        hint="Optional, for longer technical notes: two or three factual sentences (the problem, the approach, the outcome). Shown under the summary and given to search and AI tools as the abstract."
+      >
+        <TextInput id={id('inShort')} multiline value={str(d.inShort)} onValue={(v) => p.onField('inShort', v)} />
       </Field>
 
       <Field label="Topics" error={issue('tags')}>
