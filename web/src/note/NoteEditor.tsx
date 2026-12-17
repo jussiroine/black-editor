@@ -167,6 +167,11 @@ export function NoteEditor({
       if (sameFile) list.push({ field: 'path', message: `“${sameFile.title}” already has this file name` });
       else if (clash) list.push({ field: 'path', message: `“${clash.title}” already has this URL` });
     }
+    // The site build fails on these, so catch them before publishing.
+    const by = typeof data.supersededBy === 'string' ? data.supersededBy.trim() : '';
+    if (data.freshness === 'superseded' && !by) list.push({ field: 'supersededBy', message: 'Pick the newer note that replaces this one' });
+    if (by && data.freshness !== 'superseded') list.push({ field: 'supersededBy', message: 'Only used when freshness is “Superseded”' });
+    if (by && (by === noteId || !index.notes.some((n) => n.id === by))) list.push({ field: 'supersededBy', message: 'Not another published note' });
     return list;
   }, [parsed.error, data, doc.parts.yaml, doc.path, isNew, index.notes, noteId]);
   const allIssues = useMemo(() => (parsed.error ? [{ field: '', message: parsed.error }, ...issues] : issues), [parsed.error, issues]);
@@ -373,6 +378,8 @@ export function NoteEditor({
             liveUrlPath={isNew ? undefined : indexed?.urlPath}
             siteUrl={isNew ? site.siteUrl : (config?.prodSiteUrl ?? 'https://jussiroine.com')}
             summaryFallback={summaryFallback}
+            notes={index.notes}
+            noteId={noteId}
             onField={onField}
             onYaml={onYaml}
             onName={onName}

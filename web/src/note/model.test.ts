@@ -40,6 +40,18 @@ describe('validate', () => {
     const issues = validate({ title: 'T', date: '2014-03-12', updated: 'later' });
     expect(issues).toEqual([{ field: 'updated', message: 'Not a date (use YYYY-MM-DD)' }]);
   });
+
+  it('accepts freshness fields and rejects an unknown status or a bad review date', () => {
+    expect(
+      validate({ title: 'T', date: '2014-03-12', freshness: 'historical', reviewed: '2026-12-17', freshnessNote: 'written for SharePoint 2013' }),
+    ).toEqual([]);
+    expect(validate({ title: 'T', date: '2014-03-12', freshness: 'stale' })).toEqual([
+      { field: 'freshness', message: 'Use current, partly-outdated, historical or superseded' },
+    ]);
+    expect(validate({ title: 'T', date: '2014-03-12', freshness: 'current', reviewed: 'soon' })).toEqual([
+      { field: 'reviewed', message: 'Not a date (use YYYY-MM-DD)' },
+    ]);
+  });
   it('requires title and date', () => {
     const fields = validate({}).map((i) => i.field);
     expect(fields).toContain('title');

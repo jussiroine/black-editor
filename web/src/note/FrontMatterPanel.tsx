@@ -1,11 +1,22 @@
 import { memo, useId, useRef, useState } from 'react';
-import type { NoteExt, TopicInfo } from '@shared/types';
+import type { NoteExt, NoteSummary, TopicInfo } from '@shared/types';
 import { IMAGE_TYPES } from '@shared/api';
 import type { FrontMatterValue } from '@shared/frontmatter';
 import { ConfirmButton, Field, Switch, TextInput } from './fields';
 import { isoDay, SUMMARY_MAX, todayUtc, type Issue } from './model';
 
-const KNOWN = new Set(['title', 'date', 'updated', 'summary', 'tags', 'description', 'image', 'draft', 'slug']);
+const KNOWN = new Set([
+  'title', 'date', 'updated', 'summary', 'tags', 'description', 'image', 'draft', 'slug',
+  'freshness', 'reviewed', 'freshnessNote', 'supersededBy',
+]);
+
+/** The site's freshness values (src/content.schema.ts) and how the note page labels them. */
+const FRESHNESS = [
+  { value: 'current', label: 'Current', hint: 'Shows “Reviewed <month>” in the meta line.' },
+  { value: 'partly-outdated', label: 'Partly outdated', hint: 'Shows “Partly outdated:” and the note below under the summary.' },
+  { value: 'historical', label: 'Historical', hint: 'Shows “Historical:” and the note below; kept for reference.' },
+  { value: 'superseded', label: 'Superseded', hint: 'Links to the newer note and drops this one from related notes.' },
+] as const;
 
 export interface FrontMatterPanelProps {
   data: Record<string, unknown>;
@@ -24,6 +35,10 @@ export interface FrontMatterPanelProps {
   siteUrl: string;
   /** The sentence the site shows when summary is empty. */
   summaryFallback: string;
+  /** Every published note, for “Superseded by”. */
+  notes: NoteSummary[];
+  /** This note's id, left out of “Superseded by”. */
+  noteId: string;
   onField(key: string, value: FrontMatterValue): void;
   onYaml(yaml: string): void;
   onName(stem: string, ext: NoteExt): void;
@@ -252,6 +267,8 @@ function Form(p: FrontMatterPanelProps) {
         </Switch>
       </Field>
 
+      <Freshness {...p} id={id} issue={issue} />
+
       <SocialImage {...p} inputId={id('image')} error={issue('image')} />
 
       <details className="fm-legacy" open={Boolean(issue('description') || issue('slug')) || undefined}>
@@ -394,5 +411,76 @@ function YamlTab({ yaml, error, issues, onYaml }: { yaml: string; error?: string
         {!error && issues.length === 0 && <p className="fm-hint">Valid for the site. Only the keys you change are rewritten.</p>}
       </div>
     </div>
+  );
+}
+
+/** Freshness after a review: status, review date, a reader-facing line, and the note that supersedes this one. */
+function Freshness(p: FrontMatterPanelProps & { id: (k: string) => string; issue: (k: string) => string | undefined }) {
+  const d = p.data;
+  const status = str(d.freshness);
+  const reviewed = isoDay(d.reviewed);
+  const by = str(d.supersededBy);
+  const date = isoDay(d.date);
+  const meta = FRESHNESS.find((f) => f.value === status);
+  const newer = p.notes
+    .filter((n) => n.id !== p.noteId && (!date || !n.date || n.date >= date))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const open = Boolean(status || p.issue('freshness') || p.issue('supersededBy')) || undefined;
+
+  return (
+    <details className="fm-legacy" open={open}>
+      <summary>Freshness{status && meta ? `: ${meta.label.toLowerCase()}` : ''}</summary>
+      <Field label="Status" htmlFor={p.id('freshness')} error={p.issue('freshness')} hint={meta?.hint ?? 'Set after reviewing an older note. Empty: not reviewed, nothing shown.'}>
+        <select
+          id={p.id('freshness')}
+          className="field"
+          value={status}
+          onChange={(e) => {
+            const v = e.target.value;
+            p.onField('freshness', v);
+            if (v && !reviewed) p.onField('reviewed', todayUtc());
+            if (v !== 'superseded' && by) p.onField('supersededBy', '');
+          }}
+        >
+          <option value="">Not reviewed</option>
+          {FRESHNESS.map((f) => (
+            <option key={f.value} value={f.value}>{f.label}</option>
+          ))}
+        </select>
+      </Field>
+      {status && (
+        <Field label="Reviewed" htmlFor={p.id('reviewed')} error={p.issue('reviewed')}>
+          <div className="fm-inline">
+            <input id={p.id('reviewed')} type="date" className="field" value={reviewed} onChange={(e) => p.onField('reviewed', e.target.value)} />
+            {reviewed !== todayUtc() && (
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => p.onField('reviewed', todayUtc())}>
+                Today
+              </button>
+            )}
+          </div>
+        </Field>
+      )}
+      {(status === 'partly-outdated' || status === 'historical' || status === 'superseded') && (
+        <Field
+          label="Note for readers"
+          htmlFor={p.id('freshnessNote')}
+          error={p.issue('freshnessNote')}
+          hint="One line, starting lower case: “written for SharePoint 2013; SharePoint Online changed the approach”."
+        >
+          <TextInput id={p.id('freshnessNote')} value={str(d.freshnessNote)} onValue={(v) => p.onField('freshnessNote', v)} />
+        </Field>
+      )}
+      {(status === 'superseded' || by) && (
+        <Field label="Superseded by" htmlFor={p.id('supersededBy')} error={p.issue('supersededBy')}>
+          <select id={p.id('supersededBy')} className="field" value={by} aria-invalid={!!p.issue('supersededBy') || undefined} onChange={(e) => p.onField('supersededBy', e.target.value)}>
+            <option value="">Pick the newer note</option>
+            {by && !newer.some((n) => n.id === by) && <option value={by}>{by} (not found)</option>}
+            {newer.map((n) => (
+              <option key={n.id} value={n.id}>{n.date} · {n.title}</option>
+            ))}
+          </select>
+        </Field>
+      )}
+    </details>
   );
 }

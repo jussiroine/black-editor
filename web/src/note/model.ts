@@ -73,14 +73,16 @@ export function validate(data: Record<string, unknown>): Issue[] {
   }
   if (typeof data.title === 'string' && !data.title.trim()) issues.push({ field: 'title', message: 'Give the note a title' });
   if (data.date !== undefined && !parseDate(data.date)) issues.push({ field: 'date', message: 'Not a date (use YYYY-MM-DD)' });
-  if (data.updated !== undefined && data.updated !== '' && !parseDate(data.updated)) issues.push({ field: 'updated', message: 'Not a date (use YYYY-MM-DD)' });
+  for (const field of ['updated', 'reviewed'] as const)
+    if (data[field] !== undefined && data[field] !== '' && !parseDate(data[field])) issues.push({ field, message: 'Not a date (use YYYY-MM-DD)' });
   return dedupe(issues);
 }
 
 function friendly(field: string, message: string): string {
   if (field === 'title' && /required|received undefined/i.test(message)) return 'A title is required';
   if (field === 'date' && /required|received undefined|Invalid date/i.test(message)) return 'A date is required (YYYY-MM-DD)';
-  if (field === 'updated' && /Invalid date|expected date/i.test(message)) return 'Not a date (use YYYY-MM-DD)';
+  if ((field === 'updated' || field === 'reviewed') && /Invalid date|expected date/i.test(message)) return 'Not a date (use YYYY-MM-DD)';
+  if (field === 'freshness' && /option|enum/i.test(message)) return 'Use current, partly-outdated, historical or superseded';
   if (field === 'tags' && /option|enum/i.test(message)) return 'Unknown topic; pick from the topic list';
   return message;
 }
